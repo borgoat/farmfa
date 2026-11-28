@@ -1,10 +1,14 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"strings"
+	"time"
 
 	"filippo.io/age"
 	"github.com/spf13/cobra"
@@ -19,11 +23,12 @@ func sessionCmd() *cobra.Command {
 		Short: "Generate a TOTP together with the other Toc holders",
 		Long: `A session reconstructs a TOTP from Tocs on the oracle, so nobody sees the TOTP secret.
 
-The applicant starts a session with their own Toc, and shares the session ID and TEK
+The applicant starts a session with their own Toc, and shares the join token it prints
 with the other players. Each of them joins with their Toc, until enough Tocs are in.
-The applicant then generates the TOTP with the credentials from "session start".
+The applicant then gets the TOTP.
 
-Tocs are the JSON decrypted from the dealer's output, e.g. with "age --decrypt".`,
+A Toc is read from a file or standard input, or else from the Tocs imported with "toc import".
+Tocs still encrypted by the dealer are decrypted with --identity.`,
 	}
 
 	c.AddCommand(
@@ -42,23 +47,30 @@ func sessionStartCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "start [toc-file]",
 		Short: "Start a session with your Toc",
-		Long: `Start a session with your Toc, read from toc-file or standard input.
+		Long: `Start a session with your Toc.
 
-Prints the session credentials as JSON. Share "id" and "tek" with the other players,
-but keep the output secret: its "kek" lets anyone generate the TOTP once enough Tocs are in.`,
+On a terminal, it shows the token for the other players to join, waits for their Tocs,
+then shows the TOTP when you press Enter. The session credentials never leave memory.
+
+Otherwise, it prints the session credentials as JSON for "session totp", and the join token on standard error.
+Keep the credentials secret: their "kek" lets anyone generate the TOTP once enough Tocs are in.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var toc api.Toc
-			if err := readJSON(cmd, args, &toc); err != nil {
+			toc, err := readToc(cmd, args, "")
+			if err != nil {
 				return fmt.Errorf("failed to read Toc: %w", err)
 			}
 
-			body := api.NewSession{TocZero: toc}
+			body := api.NewSession{TocZero: *toc}
 			if cmd.Flags().Changed("ttl") {
 				body.Ttl = &ttl
 			}
 
-			cl, err := newClient(cmd)
+			address, err := cmd.Flags().GetString("address")
+			if err != nil {
+				return err
+			}
+			cl, err := newClient(address)
 			if err != nil {
 				return err
 			}
@@ -69,8 +81,16 @@ but keep the output secret: its "kek" lets anyone generate the TOTP once enough 
 			if resp.JSON200 == nil {
 				return apiError(resp.HTTPResponse, resp.JSONDefault)
 			}
+			token, err := joinToken(address, resp.JSON200.Id, resp.JSON200.Tek)
+			if err != nil {
+				return err
+			}
 
-			return printJSON(cmd, resp.JSON200)
+			if !isTerminal(cmd.OutOrStdout()) {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Ask the other players to run:\n  farmfa session join %s\n", token)
+				return printJSON(cmd, resp.JSON200)
+			}
+			return watchSession(cmd, cl, resp.JSON200, token)
 		},
 	}
 
@@ -81,17 +101,47 @@ but keep the output secret: its "kek" lets anyone generate the TOTP once enough 
 
 func sessionJoinCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "join <session-id> <tek> [toc-file]",
+		Use:   "join <token> [toc-file]",
 		Short: "Join a session with your Toc",
-		Long: `Join a session with your Toc, read from toc-file or standard input.
+		Long: `Join a session with the token from "session start", and your Toc.
+The older form "join <session-id> <tek> [toc-file]" still works.
 
-The Toc is encrypted with the session's TEK before it leaves this machine.`,
-		Args: cobra.RangeArgs(2, 3),
+The Toc is encrypted with the session's TEK before it leaves this machine,
+and only sent to the oracle at --address: a token for another oracle is refused.`,
+		Args: cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, tek := args[0], args[1]
+			address, err := cmd.Flags().GetString("address")
+			if err != nil {
+				return err
+			}
+			var id, tek string
+			if len(args) > 1 && strings.HasPrefix(args[1], "age1") {
+				id, tek, args = args[0], args[1], args[2:]
+			} else {
+				tokenAddress, tokenID, tokenTEK, err := parseJoinToken(args[0])
+				if err != nil {
+					return err
+				}
+				// Otherwise a token could send this Toc to any server, encrypted to any key.
+				if !sameOracle(tokenAddress, address) {
+					return fmt.Errorf("this session is on the oracle at %[1]s, but yours is %[2]s: if you trust %[1]s, join with --address %[1]s", tokenAddress, address)
+				}
+				id, tek, args = tokenID, tokenTEK, args[1:]
+			}
+			if len(args) > 1 {
+				return fmt.Errorf("too many arguments")
+			}
 
-			var toc api.Toc
-			if err := readJSON(cmd, args[2:], &toc); err != nil {
+			cl, err := newClient(address)
+			if err != nil {
+				return err
+			}
+			s, err := getSession(cmd.Context(), cl, id)
+			if err != nil {
+				return err
+			}
+			toc, err := readToc(cmd, args, s.TocGroupId)
+			if err != nil {
 				return fmt.Errorf("failed to read Toc: %w", err)
 			}
 
@@ -99,15 +149,11 @@ The Toc is encrypted with the session's TEK before it leaves this machine.`,
 			if err != nil {
 				return fmt.Errorf("the TEK is not a valid age public key: %w", err)
 			}
-			encrypted, err := deal.EncryptWithAge(recipient)(&toc)
+			encrypted, err := deal.EncryptWithAge(recipient)(toc)
 			if err != nil {
 				return err
 			}
 
-			cl, err := newClient(cmd)
-			if err != nil {
-				return err
-			}
 			resp, err := cl.PostTocWithResponse(cmd.Context(), id, api.AddToc{EncryptedToc: encrypted})
 			if err != nil {
 				return err
@@ -124,23 +170,27 @@ The Toc is encrypted with the session's TEK before it leaves this machine.`,
 
 func sessionStatusCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "status <session-id>",
+		Use:   "status <session-id|token>",
 		Short: "Show how many Tocs a session has",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cl, err := newClient(cmd)
+			address, err := cmd.Flags().GetString("address")
 			if err != nil {
 				return err
 			}
-			resp, err := cl.GetSessionWithResponse(cmd.Context(), args[0])
+			id := args[0]
+			if tokenAddress, tokenID, _, err := parseJoinToken(id); err == nil {
+				address, id = tokenAddress, tokenID
+			}
+			cl, err := newClient(address)
 			if err != nil {
 				return err
 			}
-			if resp.JSON200 == nil {
-				return apiError(resp.HTTPResponse, resp.JSONDefault)
+			s, err := getSession(cmd.Context(), cl, id)
+			if err != nil {
+				return err
 			}
-
-			return printJSON(cmd, resp.JSON200)
+			return printJSON(cmd, s)
 		},
 	}
 }
@@ -157,43 +207,64 @@ func sessionTotpCmd() *cobra.Command {
 				return fmt.Errorf("failed to read session credentials: %w", err)
 			}
 
-			cl, err := newClient(cmd)
+			address, err := cmd.Flags().GetString("address")
 			if err != nil {
 				return err
 			}
-			resp, err := cl.GenerateTotpWithResponse(cmd.Context(), creds.Id, api.SessionKeyEncryptionKey{Kek: creds.Kek})
+			cl, err := newClient(address)
 			if err != nil {
 				return err
 			}
-			if resp.JSON200 == nil {
-				return apiError(resp.HTTPResponse, resp.JSONDefault)
+			code, err := generateTotp(cmd.Context(), cl, &creds)
+			if err != nil {
+				return err
 			}
-
-			return printJSON(cmd, resp.JSON200)
+			return printJSON(cmd, code)
 		},
 	}
 }
 
-func newClient(cmd *cobra.Command) (*api.ClientWithResponses, error) {
-	address, err := cmd.Flags().GetString("address")
+func newClient(address string) (*api.ClientWithResponses, error) {
+	return api.NewClientWithResponses(address, api.WithHTTPClient(&http.Client{Timeout: 10 * time.Second}))
+}
+
+func getSession(ctx context.Context, cl *api.ClientWithResponses, id string) (*api.Session, error) {
+	resp, err := cl.GetSessionWithResponse(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return api.NewClientWithResponses(address)
+	if resp.JSON200 == nil {
+		return nil, apiError(resp.HTTPResponse, resp.JSONDefault)
+	}
+	return resp.JSON200, nil
+}
+
+func generateTotp(ctx context.Context, cl *api.ClientWithResponses, creds *api.SessionCredentials) (*api.TOTPCode, error) {
+	resp, err := cl.GenerateTotpWithResponse(ctx, creds.Id, api.SessionKeyEncryptionKey{Kek: creds.Kek})
+	if err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, apiError(resp.HTTPResponse, resp.JSONDefault)
+	}
+	return resp.JSON200, nil
+}
+
+// readInput reads the file named in args, or standard input when args is empty or "-".
+func readInput(cmd *cobra.Command, args []string) ([]byte, error) {
+	if len(args) > 0 && args[0] != "-" {
+		return os.ReadFile(args[0])
+	}
+	return io.ReadAll(cmd.InOrStdin())
 }
 
 // readJSON decodes v from the file named in args, or from standard input when args is empty or "-".
 func readJSON(cmd *cobra.Command, args []string, v any) error {
-	r := cmd.InOrStdin()
-	if len(args) > 0 && args[0] != "-" {
-		f, err := os.Open(args[0])
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		r = f
+	b, err := readInput(cmd, args)
+	if err != nil {
+		return err
 	}
-	return json.NewDecoder(r).Decode(v)
+	return json.Unmarshal(b, v)
 }
 
 func printJSON(cmd *cobra.Command, v any) error {

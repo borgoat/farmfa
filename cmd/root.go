@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,11 +21,14 @@ func rootCmd() *cobra.Command {
 	}
 
 	c.PersistentFlags().StringP("address", "a", "http://localhost:8080", "The endpoint to the API")
+	home, _ := os.UserHomeDir()
+	c.PersistentFlags().StringP("identity", "i", filepath.Join(home, ".ssh", "id_ed25519"), "Your age identity file or SSH private key, to decrypt your Toc")
 
 	c.AddCommand(
 		serverCmd(),
 		dealerCmd(),
 		sessionCmd(),
+		tocCmd(),
 	)
 
 	return c
