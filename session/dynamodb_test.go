@@ -142,3 +142,11 @@ func TestDynamoDb_TocsProvided(t *testing.T) {
 func TestDynamoDb_WrongKek(t *testing.T) {
 	genericOracleWrongKek(t, testDynamoStore(t))
 }
+
+func TestDynamoDb_RejectsForgedTocs(t *testing.T) {
+	genericOracleRejectsForgedTocs(t, testDynamoStore(t))
+}
+
+func TestDynamoDb_RejectsInvalidTocZero(t *testing.T) {
+	genericOracleRejectsInvalidTocZero(t, testDynamoStore(t))
+}

@@ -1,7 +1,9 @@
 package deal_test
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -9,8 +11,10 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
+	"github.com/borgoat/farmfa/api"
 	"github.com/borgoat/farmfa/deal"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const ValidTOTPSecret = "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ"
@@ -79,4 +83,41 @@ func TestCreateTocs_highThreshold(t *testing.T) {
 func TestCreateTocs_invalidSecret(t *testing.T) {
 	_, err := deal.CreateTocs("test_invalid_secret", InvalidTOTPSecret, samplePlayers, 3)
 	assert.ErrorIs(t, err, deal.ErrInvalidTOTPSecret)
+}
+
+func TestCreateTocs_signed(t *testing.T) {
+	playerTocs, err := deal.CreateTocs("test_signed", ValidTOTPSecret, samplePlayers, 3)
+	require.NoError(t, err)
+
+	var groupKey []byte
+	for addr, enc := range playerTocs {
+		r, err := age.Decrypt(armor.NewReader(strings.NewReader(enc)), samplePlayerIdentities[addr].id)
+		require.NoError(t, err)
+		var toc api.Toc
+		require.NoError(t, json.NewDecoder(r).Decode(&toc))
+
+		require.NotNil(t, toc.GroupKey)
+		if groupKey == nil {
+			groupKey = *toc.GroupKey
+		}
+		assert.Equal(t, groupKey, *toc.GroupKey, "all Tocs of a deal share one group key")
+		assert.True(t, deal.VerifyToc(&toc, groupKey))
+
+		tampered := toc
+		tampered.Share = bytes.Clone(toc.Share)
+		tampered.Share[0] ^= 1
+		assert.False(t, deal.VerifyToc(&tampered, groupKey), "tampered share")
+
+		tampered = toc
+		tampered.GroupThreshold = 2
+		assert.False(t, deal.VerifyToc(&tampered, groupKey), "tampered threshold")
+
+		tampered = toc
+		otherKey := bytes.Clone(groupKey)
+		otherKey[0] ^= 1
+		tampered.GroupKey = &otherKey
+		assert.False(t, deal.VerifyToc(&tampered, otherKey), "tampered group key")
+
+		assert.False(t, deal.VerifyToc(&toc, nil), "no group key to verify against")
+	}
 }

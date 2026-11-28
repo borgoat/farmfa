@@ -3,6 +3,7 @@ package session_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -326,5 +327,63 @@ func genericOracleWrongKek(t *testing.T, store session.Store) {
 	for _, kek := range [][]byte{[]byte("short"), bytes.Repeat([]byte{0x42}, len(creds.Kek))} {
 		_, err = m.GenerateTOTP(ctx, creds.Id, &api.SessionKeyEncryptionKey{Kek: kek})
 		assert.ErrorIs(t, err, session.ErrInvalidKek)
+	}
+}
+
+// forge returns a copy of toc with a corrupted share, keeping its Shamir x-coordinate (the last byte).
+func forge(toc api.Toc) api.Toc {
+	toc.Share = bytes.Clone(toc.Share)
+	toc.Share[0] ^= 1
+	return toc
+}
+
+// Forged Tocs must not count, nor take the place of the genuine Toc with the same x-coordinate.
+func genericOracleRejectsForgedTocs(t *testing.T, store session.Store) {
+	tocs := dealAndDecrypt(t, 3, 2)
+	m := session.NewOracle(store)
+
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: tocs[0]})
+	require.NoError(t, err)
+	require.NotNil(t, creds.TocGroupKey)
+
+	unsigned := forge(tocs[1])
+	unsigned.Signature = nil
+
+	keyless := forge(tocs[1])
+	keyless.GroupKey, keyless.Signature = nil, nil
+
+	_, attackerKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	otherKey := forge(tocs[1])
+	deal.SignToc(&otherKey, attackerKey)
+
+	for _, forged := range []api.Toc{unsigned, keyless, otherKey, forge(tocs[2])} {
+		require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, forged)))
+	}
+	_, err = m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
+	assert.ErrorIs(t, err, session.ErrNotEnoughTocs)
+
+	require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, tocs[2])))
+	code, err := m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
+	require.NoError(t, err)
+	want, err := totp.GenerateCode(testSecret, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, want, code.Totp)
+}
+
+func genericOracleRejectsInvalidTocZero(t *testing.T, store session.Store) {
+	tocs := dealAndDecrypt(t, 3, 2)
+	m := session.NewOracle(store)
+
+	tampered := tocs[0]
+	tampered.GroupThreshold = 3
+	empty := tocs[0]
+	empty.GroupKey = &[]byte{}
+	unsigned := tocs[0]
+	unsigned.Signature = nil
+
+	for _, toc := range []api.Toc{tampered, empty, unsigned} {
+		_, err := m.CreateSession(ctx, &api.NewSession{TocZero: toc})
+		assert.ErrorIs(t, err, session.ErrInvalidTocSignature)
 	}
 }

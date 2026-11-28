@@ -22,7 +22,7 @@ func errorResponse(ctx context.Context, err error) (int, api.Error) {
 		status, code = http.StatusConflict, api.TocAlreadyExists
 	case errors.Is(err, session.ErrNotEnoughTocs):
 		status, code = http.StatusConflict, api.NotEnoughTocs
-	case errors.Is(err, session.ErrEmptyToc), errors.Is(err, session.ErrTocIsNotEncrypted):
+	case errors.Is(err, session.ErrEmptyToc), errors.Is(err, session.ErrTocIsNotEncrypted), errors.Is(err, session.ErrInvalidTocSignature):
 		status, code = http.StatusBadRequest, api.InvalidToc
 	case errors.Is(err, session.ErrInvalidKek):
 		status, code = http.StatusForbidden, api.InvalidKek

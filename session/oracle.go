@@ -14,6 +14,7 @@ import (
 	"filippo.io/age"
 	"filippo.io/age/armor"
 	"github.com/borgoat/farmfa/api"
+	"github.com/borgoat/farmfa/deal"
 	"github.com/borgoat/farmfa/shamir"
 	"github.com/pquerna/otp/totp"
 )
@@ -29,6 +30,8 @@ const totpPeriod = 30
 
 var ErrSessionExpired = errors.New("the session has expired")
 
+var ErrInvalidTocSignature = errors.New("the Toc is not signed with its group key")
+
 type Oracle struct {
 	store Store
 	now   func() time.Time
@@ -42,6 +45,11 @@ func (o *Oracle) CreateSession(ctx context.Context, req *api.NewSession) (*api.S
 	var resp api.SessionCredentials
 
 	tocZero := &req.TocZero
+	// Toc zero sets the session's group key: only an absent key means a Toc dealt before signatures.
+	if tocZero.GroupKey != nil && !deal.VerifyToc(tocZero, *tocZero.GroupKey) {
+		return nil, ErrInvalidTocSignature
+	}
+
 	ttl := defaultTTL
 	if req.Ttl != nil {
 		ttl = *req.Ttl
@@ -55,6 +63,7 @@ func (o *Oracle) CreateSession(ctx context.Context, req *api.NewSession) (*api.S
 		Ttl:           ttl,
 		Complete:      false,
 		TocGroupId:    tocZero.GroupId,
+		TocGroupKey:   tocZero.GroupKey,
 		TocsInGroup:   tocZero.GroupSize,
 		TocsThreshold: tocZero.GroupThreshold,
 		TocsProvided:  1,
@@ -65,6 +74,7 @@ func (o *Oracle) CreateSession(ctx context.Context, req *api.NewSession) (*api.S
 	resp.Ttl = session.Ttl
 	resp.Complete = session.Complete
 	resp.TocGroupId = session.TocGroupId
+	resp.TocGroupKey = session.TocGroupKey
 	resp.TocsInGroup = session.TocsInGroup
 	resp.TocsThreshold = session.TocsThreshold
 	resp.TocsProvided = session.TocsProvided
@@ -226,13 +236,17 @@ func (o *Oracle) GenerateTOTP(ctx context.Context, id string, key *api.SessionKe
 	}
 
 	// Anyone holding the session ID and the public TEK can submit Tocs, so keep only the Tocs that decrypt,
-	// belong to this session's group, and carry a new Shamir x-coordinate (the share's last byte).
-	// Ciphertexts can't be compared for this: age encryption is randomised.
+	// belong to this session's group, are signed by its dealer, and carry a new Shamir x-coordinate
+	// (the share's last byte). Ciphertexts can't be compared for this: age encryption is randomised.
 	var shares [][]byte
 	seen := map[byte]bool{}
 	for _, encToc := range encryptedTocs {
 		toc, err := decryptToc(tek, encToc)
 		if err != nil || toc.GroupId != session.TocGroupId || len(toc.Share) == 0 {
+			continue
+		}
+		// Before the x-coordinate check, or a forged share could take the place of a genuine one.
+		if session.TocGroupKey != nil && !deal.VerifyToc(toc, *session.TocGroupKey) {
 			continue
 		}
 		x := toc.Share[len(toc.Share)-1]

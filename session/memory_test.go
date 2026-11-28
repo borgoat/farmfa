@@ -89,3 +89,11 @@ func TestMemory_TocsProvided(t *testing.T) {
 func TestMemory_WrongKek(t *testing.T) {
 	genericOracleWrongKek(t, session.NewInMemoryStore())
 }
+
+func TestMemory_RejectsForgedTocs(t *testing.T) {
+	genericOracleRejectsForgedTocs(t, session.NewInMemoryStore())
+}
+
+func TestMemory_RejectsInvalidTocZero(t *testing.T) {
+	genericOracleRejectsInvalidTocZero(t, session.NewInMemoryStore())
+}

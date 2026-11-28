@@ -190,6 +190,12 @@ components:
         toc_group_id:
           type: string
           description: An identifier for the group of Tocs used in this session
+        toc_group_key:
+          type: string
+          format: byte
+          description: |
+            The `group_key` of the Toc that started this session.
+            When set, only Tocs signed with it count towards the threshold, so forged Tocs can't break the session.
         expires_at:
           type: string
           format: date-time
@@ -266,6 +272,18 @@ components:
           type: string
           format: byte
           description: The actual share that players should keep secret
+        group_key:
+          type: string
+          format: byte
+          description: |
+            The Ed25519 public key the dealer generated for this group of Tocs.
+            Tocs dealt by older versions of farMFA have none, and are not protected against forged Tocs.
+        signature:
+          type: string
+          format: byte
+          description: |
+            The dealer's Ed25519 signature over every other field of this Toc, made with the private key of `group_key`,
+            which the dealer discards after dealing. The oracle ignores Tocs that are not signed with the session's `toc_group_key`.
       required:
         - toc_id
         - group_id

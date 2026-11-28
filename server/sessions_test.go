@@ -100,3 +100,10 @@ func TestCreateSession_bodyTooLarge(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, api.InvalidRequest, errorCode(t, rec))
 }
+
+func TestCreateSession_invalidSignature(t *testing.T) {
+	body := strings.Replace(createSessionBody, `"toc_id"`, `"group_key": "", "toc_id"`, 1)
+	rec := do(t, newHandler(t), http.MethodPost, "/sessions", body)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, api.InvalidToc, errorCode(t, rec))
+}
