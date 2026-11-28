@@ -34,3 +34,6 @@ result
 .idea/
 .vscode/
 .DS_Store
+
+# Docs site, built by `make docs`
+/site/

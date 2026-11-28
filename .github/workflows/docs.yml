@@ -1,0 +1,47 @@
+# Docs site -> GitHub Pages. Every PR builds the site, so broken docs fail the check;
+# pushes to develop deploy it. cmd/docs_test.go guards the commands in the docs.
+name: docs
+
+on:
+  pull_request:
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Zensical from the flake's nixpkgs, without the rest of the dev shell
+      - uses: cachix/install-nix-action@v32
+
+      - name: Build the site
+        run: nix shell --inputs-from . nixpkgs#zensical -c zensical build --clean --strict
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # publish the site
+      id-token: write # deploy-pages authenticates with OIDC
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

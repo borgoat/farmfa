@@ -30,6 +30,9 @@
               httpie
               nodejs
               pnpm
+              tmux # media/*.tape
+              vhs # media/*.tape
+              zensical # docs site
               zig
             ];
           };
