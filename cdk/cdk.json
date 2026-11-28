@@ -1,5 +1,5 @@
 {
-  "app": "go mod download && go run ./cdk",
+  "app": "go run .",
   "watch": {
     "include": [
       "**"
