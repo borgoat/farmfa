@@ -15,12 +15,13 @@ typedef struct fm_keypair {
 import "C"
 
 import (
-	"filippo.io/age"
-	"filippo.io/age/armor"
 	"io"
 	"runtime/cgo"
 	"strings"
 	"unsafe"
+
+	"filippo.io/age"
+	"filippo.io/age/armor"
 )
 
 type playerCtx struct {
@@ -70,13 +71,15 @@ func fm_player_load_identity(handle C.fm_player_t, private_key *C.char) ReturnCo
 
 	id, err := age.ParseX25519Identity(C.GoString(private_key))
 	if err != nil {
-		return 1
+		return EINVALIDIDENTITY
 	}
 
 	ctx.identities = append(ctx.identities, id)
 	return OK
 }
 
+// fm_player_decrypt sets decrypted to the plaintext, to free with fm_string_free.
+//
 //export fm_player_decrypt
 func fm_player_decrypt(handle C.fm_player_t, armored *C.char, decrypted **C.char) ReturnCode {
 	ctx := playerContextFromHandle(handle)
@@ -85,13 +88,13 @@ func fm_player_decrypt(handle C.fm_player_t, armored *C.char, decrypted **C.char
 	r := armor.NewReader(strings.NewReader(s))
 	o, err := age.Decrypt(r, ctx.identities...)
 	if err != nil {
-		return 1
+		return EDECRYPTFAIL
 	}
 
 	buf := new(strings.Builder)
 	_, err = io.Copy(buf, o)
 	if err != nil {
-		return 2
+		return EDECRYPTFAIL
 	}
 
 	*decrypted = C.CString(buf.String())

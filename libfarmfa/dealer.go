@@ -20,20 +20,20 @@ typedef struct fm_encrypted_tocs {
 import "C"
 
 import (
-	"filippo.io/age"
-	"github.com/borgoat/farmfa/deal"
-	"github.com/hashicorp/go-multierror"
+	"errors"
 	"runtime/cgo"
 	"unsafe"
+
+	"filippo.io/age"
+	"github.com/borgoat/farmfa/deal"
 )
 
 type dealerCtx struct {
-	players []*deal.Player
-	secret  string
-	note    string
-	tocs    map[string]string
-	tocsIdx ReturnCode
-	err     error
+	players   []*deal.Player
+	secret    string
+	note      string
+	threshold int
+	err       error
 }
 
 func dealerContextFromHandle(handle C.fm_dealer_t) *dealerCtx {
@@ -42,7 +42,8 @@ func dealerContextFromHandle(handle C.fm_dealer_t) *dealerCtx {
 
 //export fm_dealer_init
 func fm_dealer_init(handle *C.fm_dealer_t) ReturnCode {
-	*handle = C.fm_dealer_t(cgo.NewHandle(&dealerCtx{}))
+	// Same default threshold as the CLI
+	*handle = C.fm_dealer_t(cgo.NewHandle(&dealerCtx{threshold: 3}))
 	return OK
 }
 
@@ -59,12 +60,12 @@ func fm_dealer_add_player(handle C.fm_dealer_t, recipient, key *C.char) ReturnCo
 
 	ageRecipient, err := age.ParseX25519Recipient(k)
 	if err != nil {
-		ctx.err = multierror.Append(ctx.err, err)
+		ctx.err = errors.Join(ctx.err, err)
 		return ENOTARECIPIENT
 	}
 	player, err := deal.NewPlayer(r, deal.EncryptWithAge(ageRecipient))
 	if err != nil {
-		ctx.err = multierror.Append(ctx.err, err)
+		ctx.err = errors.Join(ctx.err, err)
 		return EINVALIDPLAYER
 	}
 
@@ -93,38 +94,63 @@ func fm_dealer_set_note(handle C.fm_dealer_t, note *C.char) ReturnCode {
 	return OK
 }
 
+//export fm_dealer_set_threshold
+func fm_dealer_set_threshold(handle C.fm_dealer_t, threshold C.int) ReturnCode {
+	ctx := dealerContextFromHandle(handle)
+
+	ctx.threshold = int(threshold)
+
+	return OK
+}
+
+// fm_dealer_create_tocs fills encrypted_tocs, which the caller frees with fm_encrypted_tocs_free.
+//
 //export fm_dealer_create_tocs
 func fm_dealer_create_tocs(handle C.fm_dealer_t, encrypted_tocs *C.fm_encrypted_tocs) ReturnCode {
 	ctx := dealerContextFromHandle(handle)
 
-	tocs, err := deal.CreateTocs(ctx.note, ctx.secret, ctx.players, 3)
+	tocs, err := deal.CreateTocs(ctx.note, ctx.secret, ctx.players, ctx.threshold)
 	if err != nil {
-		ctx.err = multierror.Append(ctx.err, err)
+		ctx.err = errors.Join(ctx.err, err)
 		return EFAILEDTOCS
 	}
 
-	(*encrypted_tocs).length = C.size_t(len(tocs))
-	(*encrypted_tocs).items = (*C.fm_encrypted_toc)(C.calloc(C.size_t(len(tocs)), C.size_t(unsafe.Sizeof(C.fm_encrypted_toc{}))))
+	encrypted_tocs.length = C.size_t(len(tocs))
+	encrypted_tocs.items = (*C.fm_encrypted_toc)(C.calloc(C.size_t(len(tocs)), C.size_t(unsafe.Sizeof(C.fm_encrypted_toc{}))))
 
-	var tocsSlice = make([]C.fm_encrypted_toc, len(tocs))
-
+	items := unsafe.Slice(encrypted_tocs.items, len(tocs))
 	i := 0
 	for r, t := range tocs {
-		tocsSlice[i] = C.fm_encrypted_toc{
+		items[i] = C.fm_encrypted_toc{
 			recipient:     C.CString(r),
 			encrypted_toc: C.CString(t),
 		}
 		i++
 	}
 
-	C.memcpy(unsafe.Pointer((*encrypted_tocs).items), unsafe.Pointer(&tocsSlice[0]), C.size_t(uintptr(len(tocsSlice))*unsafe.Sizeof(C.fm_encrypted_toc{})))
-
 	return OK
 }
 
+//export fm_encrypted_tocs_free
+func fm_encrypted_tocs_free(encrypted_tocs *C.fm_encrypted_tocs) {
+	for _, item := range unsafe.Slice(encrypted_tocs.items, encrypted_tocs.length) {
+		C.free(unsafe.Pointer(item.recipient))
+		C.free(unsafe.Pointer(item.encrypted_toc))
+	}
+	C.free(unsafe.Pointer(encrypted_tocs.items))
+	encrypted_tocs.items = nil
+	encrypted_tocs.length = 0
+}
+
+// fm_dealer_get_errors sets out to the errors so far, to free with fm_string_free, or to NULL if there are none.
+//
 //export fm_dealer_get_errors
-func fm_dealer_get_errors(handle C.fm_dealer_t, errors **C.char) {
+func fm_dealer_get_errors(handle C.fm_dealer_t, out **C.char) {
 	ctx := dealerContextFromHandle(handle)
 
-	*errors = C.CString(ctx.err.Error())
+	if ctx.err == nil {
+		*out = nil
+		return
+	}
+	*out = C.CString(ctx.err.Error())
 }

@@ -41,6 +41,18 @@ jobs:
           version: "~> v2"
           args: build --clean --snapshot --single-target
 
+  ffi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Test the C library
+        run: make test/ffi
+
   cdk:
     runs-on: ubuntu-latest
     defaults:

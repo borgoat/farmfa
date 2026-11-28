@@ -1,54 +1,77 @@
-#include <stdlib.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "libfarmfa.h"
 
-int test_player() {
-    int ret = 0;
+#define PLAYERS 3
 
-    fm_keypair keypair;
+#define CHECK(call)                                                      \
+    do {                                                                 \
+        int ret_ = (call);                                               \
+        if (ret_ != 0) {                                                 \
+            fprintf(stderr, "%s:%d: %s = %d\n", __FILE__, __LINE__, #call, ret_); \
+            return ret_;                                                 \
+        }                                                                \
+    } while (0)
 
-    ret = fm_player_create_key(&keypair);
-    if (ret != 0) return ret;
+// Deal a secret to fresh keypairs, then decrypt one Toc as its player.
+int main() {
+    fm_keypair keys[PLAYERS];
+    char recipient[16];
 
-    printf("public key:\t%s\nprivate key:\t%s\n\n", keypair.public_key, keypair.private_key);
-    fm_player_keypair_free(&keypair);
+    fm_dealer_t dealer;
+    CHECK(fm_dealer_init(&dealer));
 
-    return 0;
-}
-
-int test_dealer() {
-    int ret = 0;
-    fm_dealer_t h;
-    fm_dealer_init(&h);
-
-    fm_dealer_add_player(h, "recipient1@example.com", "age1g24fwwnw9y37as3h7d67pjl2eepesznydeka2kppqh43kewt0qxq70qxf8");
-    fm_dealer_add_player(h, "recipient2@example.com", "age1u683v4u6ef32keav4j5wvd0xn3zmhr59cnkqwvgwl22lddwc6y2scuya6j");
-    fm_dealer_add_player(h, "recipient3@example.com", "age18mvvtfm9sr49yh3fdhvgrs9pjg74s3m2m2tpqdmh27pc3gwn65cs8vqsk8");
-
-    fm_dealer_set_note(h, "testing FFI integration");
-    fm_dealer_set_secret(h, "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ");
-
-    fm_encrypted_tocs enc_tocs;
-
-    fm_dealer_create_tocs(h, &enc_tocs);
-
-    for (int i = 0; i < enc_tocs.length; i++) {
-        fm_encrypted_toc t = enc_tocs.items[i];
-        printf("Recipient: %s\n", t.recipient);
-        printf("Toc:\n%s\n", t.encrypted_toc);
+    for (int i = 0; i < PLAYERS; i++) {
+        CHECK(fm_player_create_key(&keys[i]));
+        snprintf(recipient, sizeof recipient, "player_%d", i);
+        CHECK(fm_dealer_add_player(dealer, recipient, keys[i].public_key));
     }
 
-    fm_dealer_free(h);
-}
+    CHECK(fm_dealer_set_note(dealer, "testing FFI integration"));
+    CHECK(fm_dealer_set_secret(dealer, "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ"));
+    CHECK(fm_dealer_set_threshold(dealer, 2));
 
-int main() {
-    int ret = 0;
+    fm_encrypted_tocs tocs;
+    if (fm_dealer_create_tocs(dealer, &tocs) != 0) {
+        char *errors;
+        fm_dealer_get_errors(dealer, &errors);
+        fprintf(stderr, "failed to create Tocs: %s\n", errors);
+        fm_string_free(errors);
+        return 1;
+    }
 
-    ret = test_player();
-    if (ret != 0) return ret;
+    // No errors so far: get_errors returns NULL
+    char *errors;
+    fm_dealer_get_errors(dealer, &errors);
+    if (errors != NULL) {
+        fprintf(stderr, "unexpected errors: %s\n", errors);
+        return 1;
+    }
 
-    ret = test_dealer();
-    if (ret != 0) return ret;
+    fm_player_t player;
+    CHECK(fm_player_init(&player));
+    CHECK(fm_player_load_identity(player, keys[0].private_key));
 
-    return ret;
+    int decrypted = 0;
+    for (size_t i = 0; i < tocs.length; i++) {
+        if (strcmp(tocs.items[i].recipient, "player_0") != 0) continue;
+
+        char *toc;
+        CHECK(fm_player_decrypt(player, tocs.items[i].encrypted_toc, &toc));
+        printf("player_0 decrypted: %s", toc);
+        decrypted = strstr(toc, "\"group_threshold\":2") != NULL;
+        fm_string_free(toc);
+    }
+
+    fm_player_free(player);
+    fm_encrypted_tocs_free(&tocs);
+    fm_dealer_free(dealer);
+    for (int i = 0; i < PLAYERS; i++) fm_player_keypair_free(&keys[i]);
+
+    if (!decrypted) {
+        fprintf(stderr, "player_0 could not decrypt their Toc\n");
+        return 1;
+    }
+    return 0;
 }
