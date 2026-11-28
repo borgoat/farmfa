@@ -1,6 +1,7 @@
 package deal
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -46,6 +47,12 @@ func CreateTocs(note, secret string, players []*Player, threshold int) (map[stri
 		return nil, fmt.Errorf("failed to split secret into shares: %w", err)
 	}
 
+	// Signing every Toc lets the oracle discard forged ones; the key is never needed again.
+	_, groupKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate group key: %w", err)
+	}
+
 	playerTocs := make(map[string]string, groupSize)
 
 	for i, p := range players {
@@ -57,6 +64,7 @@ func CreateTocs(note, secret string, players []*Player, threshold int) (map[stri
 			TocId:          tocIDs[i],
 			Share:          shares[i],
 		}
+		SignToc(toc, groupKey)
 
 		enc, err := p.EncryptToc(toc)
 		if err != nil {
