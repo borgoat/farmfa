@@ -3,11 +3,6 @@
 
 version: 2
 
-before:
-  hooks:
-    - go mod tidy
-    - go generate ./...
-
 builds:
   - id: cli
     env:
@@ -43,9 +38,9 @@ builds:
 #          - CC=aarch64-linux-android33-clang
 archives:
   - id: cli
-    builds:
+    ids:
       - cli
-    format: tar.gz
+    formats: [tar.gz]
     name_template: >-
       {{ .ProjectName }}_farmfacli_
       {{- title .Os }}_
@@ -55,7 +50,7 @@ archives:
       {{- if .Arm }}v{{ .Arm }}{{ end }}
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
 #  - id: lib
 #    builds:
 #      - libfarmfa
