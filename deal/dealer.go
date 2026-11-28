@@ -1,6 +1,7 @@
 package deal
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"time"
@@ -8,8 +9,6 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"github.com/borgoat/farmfa/api"
-	"github.com/borgoat/farmfa/ptr"
-	"github.com/borgoat/farmfa/random"
 	"github.com/borgoat/farmfa/shamir"
 )
 
@@ -35,10 +34,7 @@ func CreateTocs(note, secret string, players []*Player, threshold int) (map[stri
 		return nil, ErrInvalidTOTPSecret
 	}
 
-	groupID, err := random.String(5)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate group ID: %w", err)
-	}
+	groupID := rand.Text()
 
 	tocIDs, err := shamir.Split([]byte(groupID), groupSize, threshold)
 	if err != nil {
@@ -57,7 +53,7 @@ func CreateTocs(note, secret string, players []*Player, threshold int) (map[stri
 			GroupId:        groupID,
 			GroupSize:      groupSize,
 			GroupThreshold: threshold,
-			Note:           ptr.String(note),
+			Note:           &note,
 			TocId:          tocIDs[i],
 			Share:          shares[i],
 		}

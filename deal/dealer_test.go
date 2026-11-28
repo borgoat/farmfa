@@ -1,16 +1,15 @@
 package deal_test
 
 import (
+	"crypto/rand"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"strings"
 	"testing"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
 	"github.com/borgoat/farmfa/deal"
-	"github.com/borgoat/farmfa/random"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -27,8 +26,7 @@ type playerIdentities struct {
 var samplePlayerIdentities = func() map[string]*playerIdentities {
 	players := make(map[string]*playerIdentities, playersNum)
 	for i := 0; i < playersNum; i++ {
-		r, _ := random.String(5)
-		addr := fmt.Sprintf("%s@example.com", r)
+		addr := fmt.Sprintf("%s@example.com", rand.Text())
 		id, _ := age.GenerateX25519Identity()
 		p, _ := deal.NewPlayer(addr, deal.EncryptWithAge(id.Recipient()))
 		players[addr] = &playerIdentities{
@@ -62,7 +60,7 @@ func TestCreateTocs_basic(t *testing.T) {
 		decrypter, err := age.Decrypt(armorR, plid.id)
 		assert.NoError(t, err)
 
-		w, err := io.Copy(ioutil.Discard, decrypter)
+		w, err := io.Copy(io.Discard, decrypter)
 		assert.NoError(t, err)
 		assert.Greater(t, w, int64(0), "encrypted toc is", toc)
 	}
