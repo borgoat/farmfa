@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/borgoat/farmfa/api"
 	"github.com/borgoat/farmfa/server"
@@ -25,6 +26,11 @@ func serverCmd(v *viper.Viper) *cobra.Command {
 		e.Use(echomiddleware.OapiRequestValidator(apiObj))
 
 		store := session.NewInMemoryStore()
+		go func() {
+			for range time.Tick(time.Minute) {
+				store.GarbageCollect(func(s *api.Session) bool { return time.Now().After(s.ExpiresAt) })
+			}
+		}()
 		oracle := session.NewOracle(store)
 
 		s := server.New(oracle)

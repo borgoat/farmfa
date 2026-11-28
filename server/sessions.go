@@ -19,7 +19,7 @@ func (s *Server) CreateSession(ctx echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "failed to parse request")
 	}
 
-	resp, err = s.oracle.CreateSession(&req.TocZero)
+	resp, err = s.oracle.CreateSession(&req)
 	if err != nil {
 		// TODO Better error handling
 		return ctx.JSON(http.StatusInternalServerError, api.DefaultError{})
@@ -66,7 +66,7 @@ func (s *Server) PostToc(ctx echo.Context, id string) error {
 func (s *Server) GenerateTotp(ctx echo.Context, id string) error {
 	var (
 		req  api.GenerateTotpJSONRequestBody
-		resp api.TOTPCode
+		resp *api.TOTPCode
 		err  error
 	)
 
@@ -87,13 +87,11 @@ func (s *Server) GenerateTotp(ctx echo.Context, id string) error {
 	//}
 
 	kek := api.SessionKeyEncryptionKey(req)
-	totp, err := s.oracle.GenerateTOTP(id, &kek)
+	resp, err = s.oracle.GenerateTOTP(id, &kek)
 	if err != nil {
 		// TODO Better error handling
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to generate TOTP")
 	}
-
-	resp.Totp = totp
 
 	return ctx.JSON(http.StatusOK, resp)
 }

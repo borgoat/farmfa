@@ -1,22 +1,23 @@
 package session
 
 import (
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/borgoat/farmfa/api"
 )
 
 type inMemSession struct {
-	session       *api.Session
+	session       api.Session
 	encryptedTek  []byte
 	encryptedTocs []string
-
-	mu sync.Mutex
 }
 
 // InMemoryStore simply stores session in the process memory.
 // If HA or reliability in the event of failure is needed, this is clearly not a great option...
 type InMemoryStore struct {
+	mu       sync.Mutex
 	sessions map[string]*inMemSession
 }
 
@@ -25,43 +26,59 @@ func NewInMemoryStore() Store {
 }
 
 func (i *InMemoryStore) CreateSession(session *api.Session, encryptedTEK []byte, encryptedTocZero string) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 
 	if _, found := i.sessions[session.Id]; found {
 		return ErrSessionAlreadyExists
 	}
 
-	var s inMemSession
-	s.session = session
-	s.encryptedTek = encryptedTEK
-	s.encryptedTocs = make([]string, 1)
-	s.encryptedTocs[0] = encryptedTocZero
-
-	i.sessions[session.Id] = &s
+	i.sessions[session.Id] = &inMemSession{
+		session:       *session,
+		encryptedTek:  encryptedTEK,
+		encryptedTocs: []string{encryptedTocZero},
+	}
 
 	return nil
 }
 
 func (i *InMemoryStore) GetSession(id string) (*api.Session, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
 	s, found := i.sessions[id]
 	if !found {
 		return nil, ErrSessionNotFound
 	}
 
-	return s.session, nil
+	session := s.session
+	return &session, nil
 }
 
-func (i *InMemoryStore) AddEncryptedToc(id string, encryptedToc string) error {
+func (i *InMemoryStore) UpdateExpiresAt(id string, expiresAt time.Time) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
 	s, found := i.sessions[id]
 	if !found {
 		return ErrSessionNotFound
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
-	for _, et := range s.encryptedTocs {
-		if et == encryptedToc {
-			return ErrTocAlreadyExists
-		}
+	s.session.ExpiresAt = expiresAt
+	return nil
+}
+
+func (i *InMemoryStore) AddEncryptedToc(id string, encryptedToc string, _ time.Time) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	s, found := i.sessions[id]
+	if !found {
+		return ErrSessionNotFound
+	}
+
+	if slices.Contains(s.encryptedTocs, encryptedToc) {
+		return ErrTocAlreadyExists
 	}
 
 	s.encryptedTocs = append(s.encryptedTocs, encryptedToc)
@@ -71,15 +88,21 @@ func (i *InMemoryStore) AddEncryptedToc(id string, encryptedToc string) error {
 }
 
 func (i *InMemoryStore) GetEncryptedTocs(id string) ([]string, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
 	s, found := i.sessions[id]
 	if !found {
 		return nil, ErrSessionNotFound
 	}
 
-	return s.encryptedTocs, nil
+	return slices.Clone(s.encryptedTocs), nil
 }
 
 func (i *InMemoryStore) GetTEK(id string) ([]byte, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
 	s, found := i.sessions[id]
 	if !found {
 		return nil, ErrSessionNotFound
@@ -89,9 +112,13 @@ func (i *InMemoryStore) GetTEK(id string) ([]byte, error) {
 }
 
 func (i *InMemoryStore) GarbageCollect(shouldDelete func(session *api.Session) bool) {
-	for j, s := range i.sessions {
-		if shouldDelete(s.session) {
-			delete(i.sessions, j)
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	for id, s := range i.sessions {
+		session := s.session
+		if shouldDelete(&session) {
+			delete(i.sessions, id)
 		}
 	}
 }

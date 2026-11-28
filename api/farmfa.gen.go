@@ -48,6 +48,7 @@ type NewSession struct {
 	TocZero Toc `json:"toc_zero"`
 
 	// Ttl Seconds until the TOTP generation endpoint expires, starting from the first TOTP generated.
+	// A session also expires one hour after creation, whichever comes first.
 	Ttl *int `json:"ttl,omitempty"`
 }
 
@@ -59,8 +60,9 @@ type Session struct {
 	// CreatedAt The time when the session started
 	CreatedAt time.Time `json:"created_at"`
 
-	// ExpiresAt When the sessions will expire and no longer accept Tocs
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// ExpiresAt When the session will expire: it no longer accepts Tocs nor generates TOTPs.
+	// Set to one hour after creation, then shortened to `ttl` seconds after the first TOTP is generated.
+	ExpiresAt time.Time `json:"expires_at"`
 
 	// Id The identifier of a session
 	Id string `json:"id"`
@@ -78,7 +80,7 @@ type Session struct {
 	TocsThreshold int `json:"tocs_threshold"`
 
 	// Ttl Seconds until the TOTP generation endpoint expires, starting from the first token generated.
-	Ttl *int `json:"ttl,omitempty"`
+	Ttl int `json:"ttl"`
 }
 
 // SessionCredentials defines model for SessionCredentials.
@@ -89,8 +91,9 @@ type SessionCredentials struct {
 	// CreatedAt The time when the session started
 	CreatedAt time.Time `json:"created_at"`
 
-	// ExpiresAt When the sessions will expire and no longer accept Tocs
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// ExpiresAt When the session will expire: it no longer accepts Tocs nor generates TOTPs.
+	// Set to one hour after creation, then shortened to `ttl` seconds after the first TOTP is generated.
+	ExpiresAt time.Time `json:"expires_at"`
 
 	// Id The identifier of a session
 	Id string `json:"id"`
@@ -117,7 +120,7 @@ type SessionCredentials struct {
 	TocsThreshold int `json:"tocs_threshold"`
 
 	// Ttl Seconds until the TOTP generation endpoint expires, starting from the first token generated.
-	Ttl *int `json:"ttl,omitempty"`
+	Ttl int `json:"ttl"`
 }
 
 // SessionKeyEncryptionKey defines model for SessionKeyEncryptionKey.
@@ -978,38 +981,39 @@ func RegisterHandlersWithBaseURL(router EchoRouter, si ServerInterface, baseURL 
 // Base64 encoded, gzipped, json marshaled Swagger object
 var swaggerSpec = []string{
 
-	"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",
+	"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",
 }
 
 // GetSwagger returns the content of the embedded swagger specification file

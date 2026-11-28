@@ -142,7 +142,9 @@ components:
           minimum: 60
           maximum: 86400
           default: 60
-          description: Seconds until the TOTP generation endpoint expires, starting from the first TOTP generated.
+          description: |
+            Seconds until the TOTP generation endpoint expires, starting from the first TOTP generated.
+            A session also expires one hour after creation, whichever comes first.
       required:
         - toc_zero
 
@@ -192,7 +194,9 @@ components:
         expires_at:
           type: string
           format: date-time
-          description: When the sessions will expire and no longer accept Tocs
+          description: |
+            When the session will expire: it no longer accepts Tocs nor generates TOTPs.
+            Set to one hour after creation, then shortened to `ttl` seconds after the first TOTP is generated.
         created_at:
           type: string
           format: date-time
@@ -221,6 +225,8 @@ components:
         - id
         - toc_group_id
         - created_at
+        - expires_at
+        - ttl
         - complete
         - tocs_in_group
         - tocs_threshold
