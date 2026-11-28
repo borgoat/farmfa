@@ -10,7 +10,7 @@
 
 **WIP! farMFA is still in development and may not be suitable for production use.**
 
-![under contruction GIF from the 90s](docs/wip.gif)
+![under contruction GIF from the 90s](docs/assets/wip.gif)
 
 The user experience is terrible, the code is not tested, and the documentation is incomplete.
 
@@ -23,10 +23,11 @@ You may also trust the Shamir's Secret Sharing implementation, as it's coming fr
 
 However, if you do feel like using this tool right now, please keep a copy of the code and the encrypted secrets in a safe place.
 
+📚 **Docs:** [borgoat.github.io/farmfa](https://borgoat.github.io/farmfa/): guides for each role, with the workflow recorded in the terminal.
 
 ## 💡 Concept
 
-![a desk with a six-digit combination lock on it, a clock, and pieces of papers with random ASCII strings on them](./docs/banner.png)
+![a desk with a six-digit combination lock on it, a clock, and pieces of papers with random ASCII strings on them](docs/assets/banner.png)
 
 Multi-Factor Authentication (MFA) is often implemented using the TOTP standard ([RFC6238](https://www.rfc-editor.org/info/rfc6238)) from OATH.
 
@@ -52,29 +53,30 @@ The two main workflows are:
 
 ### Split TOTP Secret and Share
 
-![a diagram of the initial phase where TOTP secrets are split](docs/split.png)
+![a diagram of the initial phase where TOTP secrets are split](docs/assets/split.png)
 
 During this phase, farMFA encrypts the Tocs based on the intended recipient (player). The current encryption strategy uses [age](https://filippo.io/age).
 
 Each player needs a key pair: an SSH key (`ssh-ed25519` or `ssh-rsa`) they already have, or an age key generated with [age-keygen](https://github.com/FiloSottile/age#readme):
 
-```shell
-age-keygen -o player_3.txt
+```console
+$ age-keygen -o player_3.txt
 ```
 
 Players then share their public key with the dealer.
 
 The dealer starts the process, usually providing their own public key and keeping one Toc for themselves.
 A player's key can be an age public key, an SSH public key, or `github:<user>` for the SSH keys of a GitHub user.
-The TOTP secret is read from standard input (or `FARMFA_TOTP_SECRET`), so it doesn't end up in your shell history:
+The TOTP secret is read from standard input (or `FARMFA_TOTP_SECRET`), so it doesn't end up in your shell history.
+On a terminal, it doesn't show as you type it:
 
-```shell
-farmfa dealer --threshold 2 --comment "AWS root" \
+```console
+$ farmfa dealer --threshold 2 --comment "AWS root" \
   -p player_1=github:player-1 \
   -p "player_2=$(cat player_2.pub)" \
   -p player_3=age1rl2ranstxv2dd8pmamvwukz35zrcv9p3knthp0kal3q47gyyea5qk0cl4q \
   > tocs.json
-TOTP secret: HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ
+TOTP secret:
 github:player-1: ssh-ed25519 SHA256:Wf1oSqfH0yRhG0pMKyxt4QnhYPVkRRXKCEvYGhzUv4k
 ```
 
@@ -93,8 +95,8 @@ This generates encrypted Tocs, one per player, as a JSON object:
 The dealer sends `tocs.json` to every player: each Toc is encrypted for its player only.
 Each player imports their Toc with their private key, `~/.ssh/id_ed25519` unless set with `--identity` (or `FARMFA_IDENTITY`):
 
-```shell
-farmfa toc import tocs.json --identity player_3.txt
+```console
+$ farmfa toc import tocs.json --identity player_3.txt
 Imported AWS root (group I5QROLFXIB7PQGLNWSQSYLCZ6M, 2 of 3 needed)
 to /Users/player_3/Library/Application Support/farmfa/tocs/I5QROLFXIB7PQGLNWSQSYLCZ6M.age
 ```
@@ -109,17 +111,20 @@ Tocs dealt by older versions of farMFA have no signature: deal them again to get
 
 ### Generate a TOTP
 
-![a diagram showing the TOTP code generation phase](docs/generate.png)
+![a diagram showing the TOTP code generation phase](docs/assets/generate.png)
 
 When a user wants to log in, they start a session. The user initiating the login is called the applicant.
 
-```shell
-# For testing purposes, we'll now start the server locally - in production, this should be a remote server
-farmfa server &
-# Point the CLI at the oracle (the default is http://localhost:8080)
-export FARMFA_ADDRESS=http://localhost:8080
+For testing purposes, start the oracle locally, and point the CLI at it (the default is `http://localhost:8080`).
+In production, the oracle should be a remote server.
 
-farmfa session start
+```console
+$ farmfa server &
+$ export FARMFA_ADDRESS=http://localhost:8080
+```
+
+```console
+$ farmfa session start
 Ask the other players to run:
 
   farmfa session join http://localhost:8080/sessions/3XZVIOFXHLTJ67FLFZMRDC7KTV#age12c2zmuuwe8wj78jt2a5wltc43av0ky34fwrhauxrcssqna46sqfq549l4r
@@ -134,8 +139,8 @@ The join token holds the session ID and the session's Toc Encryption Key (TEK), 
 
 Constituents join the session with their Toc. farMFA encrypts it with the TEK before uploading it to the oracle:
 
-```shell
-farmfa session join http://localhost:8080/sessions/3XZVIOFXHLTJ67FLFZMRDC7KTV#age12c2zmuuwe8wj78jt2a5wltc43av0ky34fwrhauxrcssqna46sqfq549l4r
+```console
+$ farmfa session join http://localhost:8080/sessions/3XZVIOFXHLTJ67FLFZMRDC7KTV#age12c2zmuuwe8wj78jt2a5wltc43av0ky34fwrhauxrcssqna46sqfq549l4r
 Joined session 3XZVIOFXHLTJ67FLFZMRDC7KTV
 ```
 
@@ -145,23 +150,22 @@ Once the oracle has enough Tocs, the applicant presses Enter to see the TOTP, wh
 It refreshes until the session expires: one hour after it started, or `ttl` seconds after the first TOTP (`farmfa session start --ttl`, 60 by default), whichever comes first.
 
 `session start` and `session join` use your imported Toc, and ask which one when you have several.
-They also read a Toc from a file or standard input, decrypted or still encrypted by the dealer.
+They also read a Toc from a file or standard input: decrypted, still encrypted, or the dealer's whole `tocs.json`.
 Anyone can check how many Tocs a session has with `farmfa session status <token>`.
 
 #### In scripts
 
 When its output isn't a terminal, `session start` prints the session credentials as JSON, and the join command on standard error:
 
-```shell
-jq -r .player_3 tocs.json > player_3.age
-farmfa session start player_3.age --identity player_3.txt > session.json
+```console
+$ farmfa session start tocs.json --identity player_3.txt > session.json
 ```
 
 Besides the session ID and the TEK, the credentials hold a Key Encryption Key (KEK) to decrypt the private part of the TEK. Keep `session.json` secret.
 The applicant then generates the TOTP with it. The CLI sends the KEK, so the oracle can decrypt the Tocs:
 
-```shell
-farmfa session totp session.json
+```console
+$ farmfa session totp session.json
 {
   "session_expires_at": "2026-11-28T10:19:50.507076+01:00",
   "totp": "501848",
