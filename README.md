@@ -68,31 +68,35 @@ age-keygen -o player_3.txt
 
 Players then share their public key with the dealer.
 
-The dealer starts the process, usually providing their own age public key and keeping one Toc for themselves:
-
+The dealer starts the process, usually providing their own age public key and keeping one Toc for themselves.
+The TOTP secret is read from standard input (or `FARMFA_TOTP_SECRET`), so it doesn't end up in your shell history:
 
 ```shell
-farmfa dealer \
-  --totp-secret HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ \
+farmfa dealer --threshold 2 \
   -p player_1=age1ct885ya9458q63ea6fdl42ajl3rpkasj45c5hkkp5ccpf7c80cssk688fr \
   -p player_2=age1emv0n3j90658ke68ktrl7ne9w5gqwrcuetww5ac5rhdkeg638ykqg7uuhd \
-  -p player_3=age1rl2ranstxv2dd8pmamvwukz35zrcv9p3knthp0kal3q47gyyea5qk0cl4q
+  -p player_3=age1rl2ranstxv2dd8pmamvwukz35zrcv9p3knthp0kal3q47gyyea5qk0cl4q \
+  > tocs.json
+TOTP secret: HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ
 ```
 
-This generates encrypted Tocs, one per player. Each player then decrypts and inspects their Toc using the age CLI:
+This generates encrypted Tocs, one per player, as a JSON object:
+
+```json
+{
+  "player_1": "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAvQ1R3YUJPdWlnajRlSjV2...",
+  "player_2": "-----BEGIN AGE ENCRYPTED FILE-----\n...",
+  "player_3": "-----BEGIN AGE ENCRYPTED FILE-----\n..."
+}
+```
+
+Each player then receives their encrypted Toc, and decrypts and inspects it using the age CLI:
 
 ```shell
-age -i player_1.txt --decrypt
-[paste the encrypted Toc - Ctrl+D]
+jq -r .player_1 tocs.json > player_1.age  # done by the dealer, before sending it to player_1
+age -i player_1.txt --decrypt player_1.age
 
-{
-    "group_id": "7GCUCI2Y",
-    "group_size": 3,
-    "group_threshold": 3,
-    "note":"",
-    "share":"C2iCgb3pRfxPJw2a7od8p4ShkhrDWAm/Dt6ioQNAVFPZ",
-    "toc_id":"5oaAUX9b6aBE"
-}
+{"group_id":"JMCHP6SIJFEKKSA64LTB6M3TAO","group_size":3,"group_threshold":2,"note":"","share":"Z4/Ve20rdrkV0NmkKT9VJMnn3EVv5b1sLoLK0J2BRs3k","toc_id":"osT2CJ4hp9WjopmtfQFWOXrjn8PqK37XQ25m"}
 ```
 
 Players must store their Toc securely.
@@ -106,18 +110,23 @@ When a user wants to log in, they start a session. The user initiating the login
 ```shell
 # For testing purposes, we'll now start the server locally - in production, this should be a remote server
 farmfa server &
+# Point the CLI at the oracle (the default is http://localhost:8080)
+export FARMFA_ADDRESS=http://localhost:8080
 
-http --body POST localhost:8080/sessions toc_zero:='{"group_id":"J7UHQPZK","group_size":5,"group_threshold":2,"share":"5Ovpu-PKEeYXx5ebiQhzU_AT0Z79POf8GGkskDp3its=urkBkVXr-pYjIvTt1ch2YJILCScAoRquLoX_VBxxps4=","toc_id":"TFW52GAK"}'
+age -i player_1.txt --decrypt player_1.age | farmfa session start > session.json
+cat session.json
 {
-    "complete": false,
-    "created_at": "2021-02-24T18:05:53.507396809+01:00",
-    "id": "V5K6QD4XUFLRGCZH",
-    "kek": "MIotBtYOWrXnQCj6o9rSNIkNeRfIPhNLjEdQtJDDemPRJcKUbme+iq5K2Hc6Ypil6Loi/K9rnN/YrJiKDT/tPi8kFq2WuAY8zl8=",
-    "tek": "age1cl5ndmdsq09vs09awlpt8nd4cdu6fpl33lpyyuv75syknqalkpdszwnwyc",
-    "toc_group_id": "J7UHQPZK",
-    "tocs_in_group": 5,
-    "tocs_provided": 1,
-    "tocs_threshold": 2
+  "complete": false,
+  "created_at": "2026-11-28T09:59:08.615606+01:00",
+  "expires_at": "2026-11-28T10:59:08.615606+01:00",
+  "id": "ZY3IG5D6HRVFRY3HE7QMJYZTBS",
+  "kek": "/HlCYAx2Zj9wkxSI5oZrLn4W8cO2x2phCjMGFPyh/h1ejR4y93ywJsNyHpbEs/79NqNvs8Hn1Ny2NDt3SHM8wC1Dp0BodlFD/Uk=",
+  "tek": "age1jndkrkk2l42s37slx8t5rq8z9adtcn45vkjqfe78pcmqknv9sy5smhtknn",
+  "toc_group_id": "JMCHP6SIJFEKKSA64LTB6M3TAO",
+  "tocs_in_group": 3,
+  "tocs_provided": 1,
+  "tocs_threshold": 2,
+  "ttl": 60
 }
 ```
 
@@ -125,29 +134,29 @@ The oracle returns:
 
 * A session ID.
 * A Toc Encryption Key (TEK) - a public key to encrypt individual Tocs.
-* A Key Encryption Key (KEK) - to decrypt the private part of the TEK.
+* A Key Encryption Key (KEK) - to decrypt the private part of the TEK. Keep `session.json` secret.
 
-The applicant shares the TEK and session ID with team members holding the other Tocs. These team members, who can authorize the applicant, are called constituents.
+A session expires after one hour, or `ttl` seconds after the first TOTP is generated (`farmfa session start --ttl`), whichever comes first.
 
-Constituents encrypt and armor their Toc with TEK using age:
+The applicant shares the session ID and TEK with team members holding the other Tocs. These team members, who can authorize the applicant, are called constituents.
+
+Constituents join the session with their Toc. farMFA encrypts it with the TEK before uploading it to the oracle:
 
 ```shell
-export ENCTOC=$(echo '{"group_id":"J7UHQPZK","group_size":5,"group_threshold":2,"share":"zxRrozuUaCMgn_u6ajZStlV7RKwhp0keT9aQoXAEruI=nfx2CPJfKiFM32zLmtxHjV94OlZOgBevV1Whrx-lslU=","toc_id":"K5FSSJSV"}' | age -r age1cl5ndmdsq09vs09awlpt8nd4cdu6fpl33lpyyuv75syknqalkpdszwnwyc -a)
+age -i player_2.txt --decrypt player_2.age | farmfa session join ZY3IG5D6HRVFRY3HE7QMJYZTBS age1jndkrkk2l42s37slx8t5rq8z9adtcn45vkjqfe78pcmqknv9sy5smhtknn
+Joined session ZY3IG5D6HRVFRY3HE7QMJYZTBS
 ```
 
-Constituents upload the encrypted Toc to the oracle, associating it with the existing session:
+Anyone can check how many Tocs a session has with `farmfa session status ZY3IG5D6HRVFRY3HE7QMJYZTBS`.
+
+Once the oracle has enough Tocs, the applicant generates the TOTP. The CLI sends the KEK from `session.json`, so the oracle can decrypt the Tocs:
 
 ```shell
-http POST localhost:8080/sessions/V5K6QD4XUFLRGCZH/tocs encrypted_toc="$ENCTOC"
-HTTP/1.1 200 OK
-```
-
-Once the oracle has enough Tocs, the applicant may query the oracle. The applicant provides the KEK to let the oracle decrypt the Tocs and generate the TOTP:
-
-```shell
-http --body POST localhost:8080/sessions/V5K6QD4XUFLRGCZH/totp kek="MIotBtYOWrXnQCj6o9rSNIkNeRfIPhNLjEdQtJDDemPRJcKUbme+iq5K2Hc6Ypil6Loi/K9rnN/YrJiKDT/tPi8kFq2WuAY8zl8="
+farmfa session totp session.json
 {
-    "totp": "824588"
+  "session_expires_at": "2026-11-28T10:00:08.700712+01:00",
+  "totp": "778712",
+  "totp_expires_at": "2026-11-28T09:59:30+01:00"
 }
 ```
 
