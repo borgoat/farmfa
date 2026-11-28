@@ -10,10 +10,10 @@ import (
 	"github.com/borgoat/farmfa/session"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
-func serverCmd(v *viper.Viper) *cobra.Command {
+func serverCmd() *cobra.Command {
+	var bindAddress string
 
 	run := func(cmd *cobra.Command, args []string) error {
 		store := session.NewInMemoryStore()
@@ -29,7 +29,7 @@ func serverCmd(v *viper.Viper) *cobra.Command {
 		}
 
 		srv := &http.Server{
-			Addr:              v.GetString("bind-address"),
+			Addr:              bindAddress,
 			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
 		}
@@ -52,10 +52,7 @@ Also called the prover, as defined in [RFC6238].`,
 		RunE: run,
 	}
 
-	c.Flags().String("bind-address", "localhost:8080", "The address to bind the server")
-	_ = v.BindPFlags(c.Flags())
-	_ = v.BindEnv("bind-address", "FARMFA_BIND_ADDRESS")
-	_ = v.ReadInConfig()
+	c.Flags().StringVar(&bindAddress, "bind-address", "localhost:8080", "The address to bind the server")
 
 	return c
 }
