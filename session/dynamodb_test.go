@@ -142,3 +142,19 @@ func TestDynamoDb_AddToc_alreadyExists(t *testing.T) {
 func TestDynamoDb_GenerateTOTP(t *testing.T) {
 	genericOracleGenerateTOTP(t, testDynamoStore)
 }
+
+func TestDynamoDb_EndToEnd(t *testing.T) {
+	genericOracleEndToEnd(t, testDynamoStore)
+}
+
+func TestDynamoDb_TTL(t *testing.T) {
+	genericOracleTTL(t, testDynamoStore)
+}
+
+func TestDynamoDb_Timeout(t *testing.T) {
+	genericOracleTimeout(t, testDynamoStore)
+}
+
+func TestDynamoDb_UnknownSession(t *testing.T) {
+	genericOracleUnknownSession(t, testDynamoStore)
+}

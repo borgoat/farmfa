@@ -35,6 +35,7 @@ func NewCdkStack(scope constructs.Construct, id string, props *CdkStackProps) aw
 			Name: jsii.String("SK"),
 			Type: awsdynamodb.AttributeType_STRING,
 		},
+		TimeToLiveAttribute: jsii.String("ExpiresAtEpoch"),
 	})
 
 	fn := lambdago.NewGoFunction(stack, jsii.String("ApiLambda"), &lambdago.GoFunctionProps{

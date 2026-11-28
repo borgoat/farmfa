@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
@@ -24,6 +25,9 @@ type dynamoItem struct {
 	PK         string
 	SK         string
 	RecordType string
+	// ExpiresAtEpoch is the table's TTL attribute, so DynamoDB eventually deletes expired sessions.
+	// TTL deletion is lazy: the Oracle checks expiry itself.
+	ExpiresAtEpoch int64
 }
 
 type dynamoSession struct {
@@ -49,6 +53,10 @@ type DDBQueryApi interface {
 	Query(ctx context.Context, params *ddb.QueryInput, optFns ...func(*ddb.Options)) (*ddb.QueryOutput, error)
 }
 
+type DDBUpdateItemApi interface {
+	UpdateItem(ctx context.Context, params *ddb.UpdateItemInput, optFns ...func(*ddb.Options)) (*ddb.UpdateItemOutput, error)
+}
+
 type DDBPutItemApi interface {
 	PutItem(ctx context.Context, params *ddb.PutItemInput, optFns ...func(*ddb.Options)) (*ddb.PutItemOutput, error)
 }
@@ -65,6 +73,7 @@ type DDBClient interface {
 	DDBGetItemApi
 	DDBQueryApi
 	DDBPutItemApi
+	DDBUpdateItemApi
 	DDBBatchWriteItemApi
 	DDBTransactWriteItemsApi
 }
@@ -83,7 +92,7 @@ func NewDynamoDbStore(ctx context.Context, client DDBClient, table string) Store
 	}
 }
 
-func prepareTocRecord(sessionId, encryptedToc string) (map[string]types.AttributeValue, error) {
+func prepareTocRecord(sessionId, encryptedToc string, expiresAt time.Time) (map[string]types.AttributeValue, error) {
 	h, err := blake2b.New256(nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create hash function: %w", err)
@@ -92,9 +101,10 @@ func prepareTocRecord(sessionId, encryptedToc string) (map[string]types.Attribut
 
 	tocItem, err := attributevalue.MarshalMap(&dynamoEncryptedString{
 		dynamoItem{
-			PK:         fmt.Sprintf("SESSION#%s", sessionId),
-			SK:         fmt.Sprintf("TOC#%s", base64.StdEncoding.EncodeToString(h.Sum(nil))),
-			RecordType: "Toc",
+			PK:             fmt.Sprintf("SESSION#%s", sessionId),
+			SK:             fmt.Sprintf("TOC#%s", base64.StdEncoding.EncodeToString(h.Sum(nil))),
+			RecordType:     "Toc",
+			ExpiresAtEpoch: expiresAt.Unix(),
 		},
 		encryptedToc,
 	})
@@ -121,9 +131,10 @@ func (d *DynamoDbStore) getTableName() *string {
 func (d *DynamoDbStore) CreateSession(session *api.Session, encryptedTEK []byte, encryptedTocZero string) error {
 	sessionItem, err := attributevalue.MarshalMap(&dynamoSession{
 		dynamoItem{
-			PK:         sessionPk(session.Id),
-			SK:         "SESSION",
-			RecordType: "Session",
+			PK:             sessionPk(session.Id),
+			SK:             "SESSION",
+			RecordType:     "Session",
+			ExpiresAtEpoch: session.ExpiresAt.Unix(),
 		},
 		session,
 	})
@@ -131,16 +142,17 @@ func (d *DynamoDbStore) CreateSession(session *api.Session, encryptedTEK []byte,
 		return fmt.Errorf("failed to create session object: %w", err)
 	}
 
-	tocZeroItem, err := prepareTocRecord(session.Id, encryptedTocZero)
+	tocZeroItem, err := prepareTocRecord(session.Id, encryptedTocZero, session.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("failed to prepare toc zero: %w", err)
 	}
 
 	tekItem, err := attributevalue.MarshalMap(&dynamoEncryptedBytes{
 		dynamoItem{
-			PK:         sessionPk(session.Id),
-			SK:         "TEK",
-			RecordType: "TEK",
+			PK:             sessionPk(session.Id),
+			SK:             "TEK",
+			RecordType:     "TEK",
+			ExpiresAtEpoch: session.ExpiresAt.Unix(),
 		},
 		encryptedTEK,
 	})
@@ -197,6 +209,9 @@ func (d *DynamoDbStore) GetSession(id string) (*api.Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve session: %w", err)
 	}
+	if len(resp.Item) == 0 {
+		return nil, ErrSessionNotFound
+	}
 
 	var sessionItem dynamoSession
 	err = attributevalue.UnmarshalMap(resp.Item, &sessionItem)
@@ -207,8 +222,35 @@ func (d *DynamoDbStore) GetSession(id string) (*api.Session, error) {
 	return sessionItem.Session, nil
 }
 
-func (d *DynamoDbStore) AddEncryptedToc(id string, encryptedToc string) error {
-	encryptedTocItem, err := prepareTocRecord(id, encryptedToc)
+func (d *DynamoDbStore) UpdateExpiresAt(id string, expiresAt time.Time) error {
+	expr, err := expression.NewBuilder().
+		WithUpdate(expression.Set(expression.Name("ExpiresAt"), expression.Value(expiresAt))).
+		WithCondition(expression.Name("PK").AttributeExists()).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to build update: %w", err)
+	}
+
+	_, err = d.client.UpdateItem(d.ctx, &ddb.UpdateItemInput{
+		TableName: d.getTableName(),
+		Key: map[string]types.AttributeValue{
+			"PK": &types.AttributeValueMemberS{Value: sessionPk(id)},
+			"SK": &types.AttributeValueMemberS{Value: "SESSION"},
+		},
+		UpdateExpression:          expr.Update(),
+		ConditionExpression:       expr.Condition(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+	})
+	if err != nil {
+		return fmt.Errorf("failed to update session expiry: %w", err)
+	}
+
+	return nil
+}
+
+func (d *DynamoDbStore) AddEncryptedToc(id string, encryptedToc string, expiresAt time.Time) error {
+	encryptedTocItem, err := prepareTocRecord(id, encryptedToc, expiresAt)
 	if err != nil {
 		return fmt.Errorf("failed to prepare toc: %w", err)
 	}

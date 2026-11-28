@@ -2,6 +2,8 @@ package session
 
 import (
 	"errors"
+	"time"
+
 	"github.com/borgoat/farmfa/api"
 )
 
@@ -16,10 +18,14 @@ type Store interface {
 	// ErrSessionNotFound may be returned if the provided ID does not exist.
 	GetSession(id string) (*api.Session, error)
 
+	// UpdateExpiresAt changes when the session expires.
+	UpdateExpiresAt(id string, expiresAt time.Time) error
+
 	// AddEncryptedToc is used to append a Toc to an existing session.
 	// It may return ErrTocAlreadyExists if the provided value has already been seen
 	// ErrSessionNotFound may also be returned.
-	AddEncryptedToc(id string, encryptedToc string) error
+	// expiresAt lets stores with native expiry (e.g. DynamoDB TTL) drop the Toc along with its session.
+	AddEncryptedToc(id string, encryptedToc string, expiresAt time.Time) error
 
 	// GetEncryptedTocs returns a slice of strings with the encrypted Tocs
 	GetEncryptedTocs(id string) ([]string, error)

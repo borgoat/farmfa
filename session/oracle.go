@@ -18,16 +18,35 @@ import (
 	"github.com/pquerna/otp/totp"
 )
 
+// SessionTimeout is how long a session accepts Tocs and generates TOTPs, unless its ttl ends it sooner.
+const SessionTimeout = time.Hour
+
+// defaultTTL mirrors the default of NewSession.ttl in the OpenAPI spec.
+const defaultTTL = 60
+
+// totpPeriod is the validity of a TOTP, the default of github.com/pquerna/otp/totp.
+const totpPeriod = 30
+
+var ErrSessionExpired = errors.New("the session has expired")
+
 type Oracle struct {
 	store Store
+	now   func() time.Time
 }
 
 func NewOracle(store Store) *Oracle {
-	return &Oracle{store: store}
+	return &Oracle{store: store, now: time.Now}
 }
 
-func (o *Oracle) CreateSession(tocZero *api.Toc) (*api.SessionCredentials, error) {
+func (o *Oracle) CreateSession(req *api.NewSession) (*api.SessionCredentials, error) {
 	var resp api.SessionCredentials
+
+	tocZero := &req.TocZero
+	ttl := defaultTTL
+	if req.Ttl != nil {
+		ttl = *req.Ttl
+	}
+	now := o.now()
 
 	sessID, err := random.String(10)
 	if err != nil {
@@ -35,7 +54,9 @@ func (o *Oracle) CreateSession(tocZero *api.Toc) (*api.SessionCredentials, error
 	}
 	session := &api.Session{
 		Id:            sessID,
-		CreatedAt:     time.Now(),
+		CreatedAt:     now,
+		ExpiresAt:     now.Add(SessionTimeout),
+		Ttl:           ttl,
 		Complete:      false,
 		TocGroupId:    tocZero.GroupId,
 		TocsInGroup:   tocZero.GroupSize,
@@ -44,6 +65,8 @@ func (o *Oracle) CreateSession(tocZero *api.Toc) (*api.SessionCredentials, error
 	}
 	resp.Id = session.Id
 	resp.CreatedAt = session.CreatedAt
+	resp.ExpiresAt = session.ExpiresAt
+	resp.Ttl = session.Ttl
 	resp.Complete = session.Complete
 	resp.TocGroupId = session.TocGroupId
 	resp.TocsInGroup = session.TocsInGroup
@@ -127,7 +150,19 @@ func encryptToc(id age.Recipient, toc *api.Toc) (string, error) {
 }
 
 func (o *Oracle) GetSession(id string) (*api.Session, error) {
-	return o.store.GetSession(id)
+	return o.activeSession(id)
+}
+
+// activeSession returns the session, or ErrSessionExpired once it is past its expiry.
+func (o *Oracle) activeSession(id string) (*api.Session, error) {
+	session, err := o.store.GetSession(id)
+	if err != nil {
+		return nil, err
+	}
+	if !o.now().Before(session.ExpiresAt) {
+		return nil, ErrSessionExpired
+	}
+	return session, nil
 }
 
 var ErrEmptyToc = errors.New("the provided Toc is empty")
@@ -142,7 +177,12 @@ func (o *Oracle) AddToc(id string, encryptedToc string) error {
 		return ErrTocIsNotEncrypted
 	}
 
-	err := o.store.AddEncryptedToc(id, encryptedToc)
+	session, err := o.activeSession(id)
+	if err != nil {
+		return err
+	}
+
+	err = o.store.AddEncryptedToc(id, encryptedToc, session.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("failed to persist toc: %w", err)
 	}
@@ -168,35 +208,35 @@ func isValidAgeArmoredString(armored string) bool {
 
 var ErrNotEnoughTocs = errors.New("the provided Tocs are less than the threshold")
 
-func (o *Oracle) GenerateTOTP(id string, key *api.SessionKeyEncryptionKey) (string, error) {
+func (o *Oracle) GenerateTOTP(id string, key *api.SessionKeyEncryptionKey) (*api.TOTPCode, error) {
 
-	session, err := o.store.GetSession(id)
+	session, err := o.activeSession(id)
 	if err != nil {
-		return "", fmt.Errorf("failed to retrieve session: %w", err)
+		return nil, fmt.Errorf("failed to retrieve session: %w", err)
 	}
 
 	encryptedTocs, err := o.store.GetEncryptedTocs(id)
 	if err != nil {
-		return "", fmt.Errorf("failed to retrieve encrypted Tocs: %w", err)
+		return nil, fmt.Errorf("failed to retrieve encrypted Tocs: %w", err)
 	}
 
 	if len(encryptedTocs) < session.TocsThreshold {
-		return "", ErrNotEnoughTocs
+		return nil, ErrNotEnoughTocs
 	}
 
 	encTEK, err := o.store.GetTEK(id)
 	if err != nil {
-		return "", fmt.Errorf("failed to retrieve encrypted TEK: %w", err)
+		return nil, fmt.Errorf("failed to retrieve encrypted TEK: %w", err)
 	}
 	tek, err := decryptTek(key, encTEK)
 	if err != nil {
-		return "", fmt.Errorf("failed to decrypt TEK: %w", err)
+		return nil, fmt.Errorf("failed to decrypt TEK: %w", err)
 	}
 	decryptedTocs := make([]api.Toc, len(encryptedTocs))
 	for i, encToc := range encryptedTocs {
 		decToc, err := decryptToc(tek, encToc)
 		if err != nil {
-			return "", fmt.Errorf("failed to decrypt a Toc: %w", err)
+			return nil, fmt.Errorf("failed to decrypt a Toc: %w", err)
 		}
 		decryptedTocs[i] = *decToc
 	}
@@ -208,15 +248,28 @@ func (o *Oracle) GenerateTOTP(id string, key *api.SessionKeyEncryptionKey) (stri
 
 	totpSecret, err := shamir.Combine(shares)
 	if err != nil {
-		return "", fmt.Errorf("failed to reconstruct TOTP secret: %w", err)
+		return nil, fmt.Errorf("failed to reconstruct TOTP secret: %w", err)
 	}
 
-	otp, err := totp.GenerateCode(string(totpSecret), time.Now())
+	now := o.now()
+	otp, err := totp.GenerateCode(string(totpSecret), now)
 	if err != nil {
-		return "", fmt.Errorf("failed to generate TOTP: %w", err)
+		return nil, fmt.Errorf("failed to generate TOTP: %w", err)
 	}
 
-	return otp, nil
+	// The first TOTP starts the ttl countdown; later TOTPs never extend it.
+	if end := now.Add(time.Duration(session.Ttl) * time.Second); end.Before(session.ExpiresAt) {
+		if err := o.store.UpdateExpiresAt(id, end); err != nil {
+			return nil, fmt.Errorf("failed to update session expiry: %w", err)
+		}
+		session.ExpiresAt = end
+	}
+
+	return &api.TOTPCode{
+		Totp:             otp,
+		TotpExpiresAt:    time.Unix((now.Unix()/totpPeriod+1)*totpPeriod, 0),
+		SessionExpiresAt: session.ExpiresAt,
+	}, nil
 }
 
 var ErrKekInvalidLength = errors.New("the provided kek has an invalid length")
