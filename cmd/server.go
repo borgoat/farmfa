@@ -19,7 +19,7 @@ func serverCmd(v *viper.Viper) *cobra.Command {
 	run := func(cmd *cobra.Command, args []string) error {
 		e := echo.New()
 
-		apiObj, err := api.GetSwagger()
+		apiObj, err := api.GetSpec()
 		if err != nil {
 			return fmt.Errorf("error loading OpenAPI spec: %w", err)
 		}

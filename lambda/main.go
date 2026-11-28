@@ -20,7 +20,7 @@ import (
 
 var echoLambda = func() *echoadapter.EchoLambdaV2 {
 	e := echo.New()
-	apiObj, err := api.GetSwagger()
+	apiObj, err := api.GetSpec()
 	if err != nil {
 		panic(fmt.Errorf("error loading OpenAPI spec: %w", err))
 	}
