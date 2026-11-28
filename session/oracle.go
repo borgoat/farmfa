@@ -3,18 +3,17 @@ package session
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"strings"
 	"time"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
 	"github.com/borgoat/farmfa/api"
-	"github.com/borgoat/farmfa/random"
 	"github.com/borgoat/farmfa/shamir"
 	"github.com/pquerna/otp/totp"
 )
@@ -49,12 +48,8 @@ func (o *Oracle) CreateSession(ctx context.Context, req *api.NewSession) (*api.S
 	}
 	now := o.now()
 
-	sessID, err := random.String(10)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate a session ID: %w", err)
-	}
 	session := &api.Session{
-		Id:            sessID,
+		Id:            rand.Text(),
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(SessionTimeout),
 		Ttl:           ttl,
@@ -83,10 +78,7 @@ func (o *Oracle) CreateSession(ctx context.Context, req *api.NewSession) (*api.S
 	resp.Tek = tek.Recipient().String()
 
 	// the TEK private key is kept in encrypted form (encrypted by KEK)
-	encTek, kek, err := encryptedTek(tek)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate kek: %w", err)
-	}
+	encTek, kek := encryptedTek(tek)
 
 	// KEK is then returned to the applicant, which will provide it again when generating the TOTP
 	resp.Kek = kek
@@ -106,19 +98,17 @@ func (o *Oracle) CreateSession(ctx context.Context, req *api.NewSession) (*api.S
 }
 
 // encryptedTek is used to encrypt the Toc encryption key (private key), with a key encryption key (one-time pad)
-func encryptedTek(identity *age.X25519Identity) (encryptedTek, kek []byte, err error) {
+func encryptedTek(identity *age.X25519Identity) (encryptedTek, kek []byte) {
 	tek := []byte(identity.String())
-	kek, err = random.Bytes(len(tek))
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to generate one time pad: %w", err)
-	}
+	kek = make([]byte, len(tek))
+	rand.Read(kek) // never fails since Go 1.24
 
 	encryptedTek = make([]byte, len(tek))
 	for i := range kek {
 		encryptedTek[i] = tek[i] ^ kek[i]
 	}
 
-	return encryptedTek, kek, nil
+	return encryptedTek, kek
 }
 
 // encryptToc is used just for tocZero that needs to be stored encrypted in memory
@@ -195,7 +185,7 @@ func (o *Oracle) AddToc(ctx context.Context, id string, encryptedToc string) err
 func isValidAgeArmoredString(armored string) bool {
 	r := strings.NewReader(armored)
 	ar := armor.NewReader(r)
-	w, err := io.Copy(ioutil.Discard, ar)
+	w, err := io.Copy(io.Discard, ar)
 
 	if err != nil {
 		return false

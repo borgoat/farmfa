@@ -8,7 +8,6 @@ import (
 	"crypto/subtle"
 	"fmt"
 	mathrand "math/rand"
-	"time"
 )
 
 const (
@@ -154,8 +153,7 @@ func Split(secret []byte, parts, threshold int) ([][]byte, error) {
 		return nil, fmt.Errorf("cannot split an empty secret")
 	}
 
-	// Generate random list of x coordinates
-	mathrand.Seed(time.Now().UnixNano())
+	// Generate random list of x coordinates (they are not secret)
 	xCoordinates := mathrand.Perm(255)
 
 	// Allocate the output array, initialize the final byte
