@@ -1,31 +1,37 @@
 package cmd
 
 import (
-	"filippo.io/age"
+	"bufio"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"filippo.io/age"
 	"github.com/borgoat/farmfa/deal"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
-const (
-	FlagNote       = "comment"
-	FlagTOTPSecret = "totp-secret"
-	FlagPlayers    = "players"
-	FlagThreshold  = "threshold"
-)
+func dealerCmd() *cobra.Command {
+	var (
+		note       string
+		totpSecret string
+		players    map[string]string
+		threshold  int
+	)
 
-func dealerCmd(v *viper.Viper) *cobra.Command {
 	run := func(cmd *cobra.Command, args []string) error {
-		note := v.GetString(FlagNote)
-		totpSecret := v.GetString(FlagTOTPSecret)
-		playersInput := v.GetStringMapString(FlagPlayers)
-		threshold := v.GetInt(FlagThreshold)
+		if totpSecret == "" {
+			var err error
+			if totpSecret, err = readSecret(cmd); err != nil {
+				return err
+			}
+		}
 
-		var players = make([]*deal.Player, len(playersInput))
-
-		i := 0
-		for name, key := range playersInput {
+		ps := make([]*deal.Player, 0, len(players))
+		for name, key := range players {
 			id, err := age.ParseX25519Recipient(key)
 			if err != nil {
 				return fmt.Errorf("the key provided for %s is invalid: %w", name, err)
@@ -34,19 +40,17 @@ func dealerCmd(v *viper.Viper) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("failed to create player %s: %w", name, err)
 			}
-
-			players[i] = player
-			i++
+			ps = append(ps, player)
 		}
 
-		tocs, err := deal.CreateTocs(note, totpSecret, players, threshold)
+		tocs, err := deal.CreateTocs(note, totpSecret, ps, threshold)
 		if err != nil {
 			return fmt.Errorf("failed to generate Tocs: %w", err)
 		}
 
-		cmd.Printf("Tocs: %+v", tocs)
-
-		return nil
+		enc := json.NewEncoder(cmd.OutOrStdout())
+		enc.SetIndent("", "  ")
+		return enc.Encode(tocs)
 	}
 
 	c := &cobra.Command{
@@ -55,26 +59,35 @@ func dealerCmd(v *viper.Viper) *cobra.Command {
 		Short:   "Split a TOTP secret among multiple players",
 
 		Long: `Create n Tocs from a TOTP secret. These Tocs are then shared with players.
-Multiple players will then be able to get together to regenerate a TOTP from these Tocs.`,
+Multiple players will then be able to get together to regenerate a TOTP from these Tocs.
 
+The TOTP secret is read from FARMFA_TOTP_SECRET, --totp-secret, or else standard input.
+Prints a JSON object mapping each player to their Toc, encrypted with age and armored.`,
+
+		Args: cobra.NoArgs,
 		RunE: run,
 	}
 
-	c.Flags().StringP(FlagNote, "c", "", "A note for the Tocs")
-	c.Flags().String(FlagTOTPSecret, "", "The TOTP Secret (preferably via env variable)")
-	c.Flags().StringToStringP(
-		FlagPlayers,
-		"p",
-		map[string]string{},
-		"The players that will receive encrypted Tocs. Map of names -> Age public key.",
-	)
-	c.Flags().IntP(FlagThreshold, "t", 3, "The minimum number of Tocs to reconstruct the TOTP")
-	_ = v.BindPFlags(c.Flags())
-	_ = v.BindEnv(FlagNote, "FARMFA_COMMENT")
-	_ = v.BindEnv(FlagTOTPSecret, "FARMFA_TOTP_SECRET")
-	_ = v.BindEnv(FlagPlayers, "FARMFA_PLAYERS")
-	_ = v.BindEnv(FlagThreshold, "FARMFA_THRESHOLD")
-	_ = v.ReadInConfig()
+	c.Flags().StringVarP(&note, "comment", "c", "", "A note for the Tocs")
+	c.Flags().StringVar(&totpSecret, "totp-secret", "", "The TOTP secret (prefer standard input: flags end up in shell history)")
+	c.Flags().StringToStringVarP(&players, "players", "p", map[string]string{}, "The players that will receive encrypted Tocs. Map of names -> age public key.")
+	c.Flags().IntVarP(&threshold, "threshold", "t", 3, "The minimum number of Tocs to reconstruct the TOTP")
 
 	return c
+}
+
+// readSecret reads the first line of standard input, prompting when it is a terminal.
+func readSecret(cmd *cobra.Command) (string, error) {
+	in := cmd.InOrStdin()
+	if f, ok := in.(*os.File); ok {
+		if fi, err := f.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+			_, _ = fmt.Fprint(cmd.ErrOrStderr(), "TOTP secret: ")
+		}
+	}
+
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("failed to read the TOTP secret: %w", err)
+	}
+	return strings.TrimSpace(line), nil
 }
