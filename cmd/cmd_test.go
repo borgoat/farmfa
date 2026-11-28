@@ -162,14 +162,13 @@ func TestSession_sshKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 
-	// Alice starts with her encrypted Toc on standard input, Carol joins with hers in a file.
+	// Alice starts with her encrypted Toc on standard input.
 	var creds api.SessionCredentials
 	require.NoError(t, json.Unmarshal([]byte(run(t, tocs["alice"], "session", "start", "-i", aliceKey)), &creds))
 	token, err := joinToken(srv.URL, creds.Id, creds.Tek)
 	require.NoError(t, err)
-	carolToc := filepath.Join(dir, "carol.age")
-	require.NoError(t, os.WriteFile(carolToc, []byte(tocs["carol"]), 0o600))
-	run(t, "", "session", "join", token, carolToc, "-i", carolKey)
+	// Carol joins with the whole output of the dealer.
+	run(t, "", "session", "join", token, tocsFile, "-i", carolKey)
 
 	// Bob's imported Toc is the one of the session's group.
 	c := &cobra.Command{}

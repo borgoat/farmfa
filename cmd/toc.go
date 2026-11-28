@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
 	"charm.land/huh/v2"
 	"filippo.io/age"
@@ -44,40 +46,9 @@ The Toc that --identity decrypts is checked, then kept, still encrypted, in your
 			if err != nil {
 				return err
 			}
-			candidates := [][]byte{b}
-			var dealt map[string]string
-			if json.Unmarshal(b, &dealt) == nil {
-				candidates = candidates[:0]
-				for _, encrypted := range dealt {
-					candidates = append(candidates, []byte(encrypted))
-				}
-			}
-
-			ids, err := identities(cmd)
+			toc, encrypted, err := dealtToc(cmd, b)
 			if err != nil {
 				return err
-			}
-			var (
-				toc       *api.Toc
-				encrypted []byte
-			)
-			for _, c := range candidates {
-				if !isEncrypted(c) {
-					continue
-				}
-				t, err := decryptToc(c, ids)
-				var noMatch *age.NoIdentityMatchError
-				if errors.As(err, &noMatch) {
-					continue
-				}
-				if err != nil {
-					return err
-				}
-				toc, encrypted = t, c
-				break
-			}
-			if toc == nil {
-				return errors.New("found no Toc encrypted for your identity: set it with --identity")
 			}
 
 			// The group key comes with the Toc, so this catches corruption, not a forgery of the whole Toc.
@@ -108,9 +79,9 @@ The Toc that --identity decrypts is checked, then kept, still encrypted, in your
 	}
 }
 
-// readToc reads the Toc in the file named in args, or on standard input.
-// When neither is given, it uses the Toc imported for group, or asks which imported Toc to use when group is empty.
-// Tocs still encrypted by the dealer are decrypted with --identity.
+// readToc reads the Toc in the file named in args, or on standard input: a Toc, or the dealer's output,
+// decrypted with --identity. When neither is given, it uses the Toc imported for group,
+// or asks which imported Toc to use when group is empty.
 func readToc(cmd *cobra.Command, args []string, group string) (*api.Toc, error) {
 	if len(args) == 0 && isTerminal(cmd.InOrStdin()) {
 		return importedToc(cmd, group)
@@ -125,13 +96,45 @@ func readToc(cmd *cobra.Command, args []string, group string) (*api.Toc, error) 
 		if err := json.Unmarshal(b, &toc); err != nil {
 			return nil, fmt.Errorf("failed to decode Toc: %w", err)
 		}
-		return &toc, nil
+		if toc.GroupId != "" {
+			return &toc, nil
+		}
 	}
+	toc, _, err := dealtToc(cmd, b)
+	return toc, err
+}
+
+// dealtToc finds the Toc that --identity decrypts in b: the dealer's JSON object mapping each player
+// to their Toc, or one encrypted Toc. It returns the Toc, and its encrypted form.
+func dealtToc(cmd *cobra.Command, b []byte) (*api.Toc, []byte, error) {
+	candidates := [][]byte{b}
+	var dealt map[string]string
+	if json.Unmarshal(b, &dealt) == nil {
+		candidates = candidates[:0]
+		for _, encrypted := range dealt {
+			candidates = append(candidates, []byte(encrypted))
+		}
+	}
+
 	ids, err := identities(cmd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return decryptToc(b, ids)
+	for _, c := range candidates {
+		if !isEncrypted(c) {
+			continue
+		}
+		toc, err := decryptToc(c, ids)
+		var noMatch *age.NoIdentityMatchError
+		if errors.As(err, &noMatch) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		return toc, c, nil
+	}
+	return nil, nil, errors.New("found no Toc encrypted for your identity: set it with --identity")
 }
 
 // importedToc decrypts the Toc imported for group, or lets the player pick one of their imported Tocs.
@@ -178,6 +181,7 @@ func importedToc(cmd *cobra.Command, group string) (*api.Toc, error) {
 	if len(options) == 1 {
 		return options[0].Value, nil
 	}
+	slices.SortFunc(options, func(a, b huh.Option[*api.Toc]) int { return strings.Compare(a.Key, b.Key) })
 
 	var toc *api.Toc
 	err = huh.NewSelect[*api.Toc]().Title("Which Toc?").Options(options...).Value(&toc).Run()
