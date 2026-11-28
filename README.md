@@ -96,10 +96,14 @@ Each player then receives their encrypted Toc, and decrypts and inspects it usin
 jq -r .player_1 tocs.json > player_1.age  # done by the dealer, before sending it to player_1
 age -i player_1.txt --decrypt player_1.age
 
-{"group_id":"JMCHP6SIJFEKKSA64LTB6M3TAO","group_size":3,"group_threshold":2,"note":"","share":"Z4/Ve20rdrkV0NmkKT9VJMnn3EVv5b1sLoLK0J2BRs3k","toc_id":"osT2CJ4hp9WjopmtfQFWOXrjn8PqK37XQ25m"}
+{"group_id":"I5QROLFXIB7PQGLNWSQSYLCZ6M","group_key":"7Uresn0bxGI6sB1pOE9wGl6k/v2HyNPdEqGyb7/MksE=","group_size":3,"group_threshold":2,"note":"","share":"tDR7Jbitg8INjAzSEysgGoaP3KaLHDz/xAlFkJodGNau","signature":"quCWb93pgwDVedaLb4qS1/HGmS2IeIpBpPI/0THLWJ+qukFGZyjH2pB4nUPS0PaPKSNmS4gWm5B0cB2SNLf5Dw==","toc_id":"bMcAIIAFzQfFO/b4dLXH1GCMgmOT1M/r/9e8"}
 ```
 
 Players must store their Toc securely.
+
+Each Toc carries the dealer's signature (`group_key` and `signature`): the dealer signs every Toc of a group with a key generated for that deal, then discards it.
+The oracle ignores Tocs that are not signed with the same key as the Toc that started a session, so nobody can break a session with a forged Toc.
+Tocs dealt by older versions of farMFA have no signature: deal them again to get this protection.
 
 ### Generate a TOTP
 
@@ -117,12 +121,13 @@ age -i player_1.txt --decrypt player_1.age | farmfa session start > session.json
 cat session.json
 {
   "complete": false,
-  "created_at": "2026-11-28T09:59:08.615606+01:00",
-  "expires_at": "2026-11-28T10:59:08.615606+01:00",
-  "id": "ZY3IG5D6HRVFRY3HE7QMJYZTBS",
-  "kek": "/HlCYAx2Zj9wkxSI5oZrLn4W8cO2x2phCjMGFPyh/h1ejR4y93ywJsNyHpbEs/79NqNvs8Hn1Ny2NDt3SHM8wC1Dp0BodlFD/Uk=",
-  "tek": "age1jndkrkk2l42s37slx8t5rq8z9adtcn45vkjqfe78pcmqknv9sy5smhtknn",
-  "toc_group_id": "JMCHP6SIJFEKKSA64LTB6M3TAO",
+  "created_at": "2026-11-28T10:18:50.438007+01:00",
+  "expires_at": "2026-11-28T11:18:50.438007+01:00",
+  "id": "3XZVIOFXHLTJ67FLFZMRDC7KTV",
+  "kek": "X3xRPZaWtHQ/MCRTxwVrvcko3umlwRrbyM1XbK1YGbp3HgnEGwfoYNxm6oVlgTx52KmbKeOgI+QuY64pDo4s+ks273C+SDytvjY=",
+  "tek": "age12c2zmuuwe8wj78jt2a5wltc43av0ky34fwrhauxrcssqna46sqfq549l4r",
+  "toc_group_id": "I5QROLFXIB7PQGLNWSQSYLCZ6M",
+  "toc_group_key": "7Uresn0bxGI6sB1pOE9wGl6k/v2HyNPdEqGyb7/MksE=",
   "tocs_in_group": 3,
   "tocs_provided": 1,
   "tocs_threshold": 2,
@@ -143,20 +148,20 @@ The applicant shares the session ID and TEK with team members holding the other 
 Constituents join the session with their Toc. farMFA encrypts it with the TEK before uploading it to the oracle:
 
 ```shell
-age -i player_2.txt --decrypt player_2.age | farmfa session join ZY3IG5D6HRVFRY3HE7QMJYZTBS age1jndkrkk2l42s37slx8t5rq8z9adtcn45vkjqfe78pcmqknv9sy5smhtknn
-Joined session ZY3IG5D6HRVFRY3HE7QMJYZTBS
+age -i player_2.txt --decrypt player_2.age | farmfa session join 3XZVIOFXHLTJ67FLFZMRDC7KTV age12c2zmuuwe8wj78jt2a5wltc43av0ky34fwrhauxrcssqna46sqfq549l4r
+Joined session 3XZVIOFXHLTJ67FLFZMRDC7KTV
 ```
 
-Anyone can check how many Tocs a session has with `farmfa session status ZY3IG5D6HRVFRY3HE7QMJYZTBS`.
+Anyone can check how many Tocs a session has with `farmfa session status 3XZVIOFXHLTJ67FLFZMRDC7KTV`.
 
 Once the oracle has enough Tocs, the applicant generates the TOTP. The CLI sends the KEK from `session.json`, so the oracle can decrypt the Tocs:
 
 ```shell
 farmfa session totp session.json
 {
-  "session_expires_at": "2026-11-28T10:00:08.700712+01:00",
-  "totp": "778712",
-  "totp_expires_at": "2026-11-28T09:59:30+01:00"
+  "session_expires_at": "2026-11-28T10:19:50.507076+01:00",
+  "totp": "501848",
+  "totp_expires_at": "2026-11-28T10:19:00+01:00"
 }
 ```
 
