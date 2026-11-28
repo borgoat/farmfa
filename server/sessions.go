@@ -1,17 +1,17 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/borgoat/farmfa/api"
 	"github.com/borgoat/farmfa/session"
-	"github.com/labstack/echo/v4"
 )
 
 // errorResponse maps the oracle's errors to HTTP statuses; anything unexpected is logged and hidden.
-func errorResponse(ctx echo.Context, err error) error {
+func errorResponse(ctx context.Context, err error) (int, api.Error) {
 	status, code := http.StatusInternalServerError, api.Internal
 	switch {
 	case errors.Is(err, session.ErrSessionNotFound):
@@ -30,63 +30,47 @@ func errorResponse(ctx echo.Context, err error) error {
 
 	msg := err.Error()
 	if status == http.StatusInternalServerError {
-		slog.ErrorContext(ctx.Request().Context(), "request failed", "path", ctx.Path(), "err", err)
+		slog.ErrorContext(ctx, "request failed", "err", err)
 		msg = "internal error"
 	}
-	return ctx.JSON(status, api.Error{Code: code, Message: msg})
+	return status, api.Error{Code: code, Message: msg}
 }
 
-func badRequest(ctx echo.Context) error {
-	return ctx.JSON(http.StatusBadRequest, api.Error{Code: api.InvalidRequest, Message: "failed to parse request"})
-}
-
-func (s *Server) CreateSession(ctx echo.Context) error {
-	var req api.CreateSessionJSONRequestBody
-	if err := ctx.Bind(&req); err != nil {
-		return badRequest(ctx)
-	}
-
-	resp, err := s.oracle.CreateSession(ctx.Request().Context(), &req)
+func (s *Server) CreateSession(ctx context.Context, req api.CreateSessionRequestObject) (api.CreateSessionResponseObject, error) {
+	resp, err := s.oracle.CreateSession(ctx, req.Body)
 	if err != nil {
-		return errorResponse(ctx, err)
+		status, body := errorResponse(ctx, err)
+		return api.CreateSessiondefaultJSONResponse{StatusCode: status, Body: body}, nil
 	}
 
-	return ctx.JSON(http.StatusOK, resp)
+	return api.CreateSession200JSONResponse(*resp), nil
 }
 
-func (s *Server) GetSession(ctx echo.Context, id string) error {
-	resp, err := s.oracle.GetSession(ctx.Request().Context(), id)
+func (s *Server) GetSession(ctx context.Context, req api.GetSessionRequestObject) (api.GetSessionResponseObject, error) {
+	resp, err := s.oracle.GetSession(ctx, req.Id)
 	if err != nil {
-		return errorResponse(ctx, err)
+		status, body := errorResponse(ctx, err)
+		return api.GetSessiondefaultJSONResponse{StatusCode: status, Body: body}, nil
 	}
 
-	return ctx.JSON(http.StatusOK, resp)
+	return api.GetSession200JSONResponse(*resp), nil
 }
 
-func (s *Server) PostToc(ctx echo.Context, id string) error {
-	var req api.PostTocJSONRequestBody
-	if err := ctx.Bind(&req); err != nil {
-		return badRequest(ctx)
+func (s *Server) PostToc(ctx context.Context, req api.PostTocRequestObject) (api.PostTocResponseObject, error) {
+	if err := s.oracle.AddToc(ctx, req.Id, req.Body.EncryptedToc); err != nil {
+		status, body := errorResponse(ctx, err)
+		return api.PostTocdefaultJSONResponse{StatusCode: status, Body: body}, nil
 	}
 
-	if err := s.oracle.AddToc(ctx.Request().Context(), id, req.EncryptedToc); err != nil {
-		return errorResponse(ctx, err)
-	}
-
-	return ctx.NoContent(http.StatusOK)
+	return api.PostToc200Response{}, nil
 }
 
-func (s *Server) GenerateTotp(ctx echo.Context, id string) error {
-	var req api.GenerateTotpJSONRequestBody
-	if err := ctx.Bind(&req); err != nil {
-		return badRequest(ctx)
-	}
-
-	kek := api.SessionKeyEncryptionKey(req)
-	resp, err := s.oracle.GenerateTOTP(ctx.Request().Context(), id, &kek)
+func (s *Server) GenerateTotp(ctx context.Context, req api.GenerateTotpRequestObject) (api.GenerateTotpResponseObject, error) {
+	resp, err := s.oracle.GenerateTOTP(ctx, req.Id, req.Body)
 	if err != nil {
-		return errorResponse(ctx, err)
+		status, body := errorResponse(ctx, err)
+		return api.GenerateTotpdefaultJSONResponse{StatusCode: status, Body: body}, nil
 	}
 
-	return ctx.JSON(http.StatusOK, resp)
+	return api.GenerateTotp200JSONResponse(*resp), nil
 }

@@ -1,9 +1,10 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/deepmap/oapi-codegen/HEAD/configuration-schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/oapi-codegen/oapi-codegen/HEAD/configuration-schema.json
 package: api
 generate:
   models: true
   embedded-spec: true
-  echo-server: true
+  std-http-server: true
+  strict-server: true
   client: true
 output: api/farmfa.gen.go
 output-options:

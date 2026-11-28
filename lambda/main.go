@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/borgoat/farmfa/api"
 	"github.com/borgoat/farmfa/server"
 	"github.com/borgoat/farmfa/session"
 
@@ -13,35 +12,26 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/awslabs/aws-lambda-go-api-proxy/echo"
-	"github.com/labstack/echo/v4"
-	"github.com/oapi-codegen/echo-middleware"
+	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
 )
 
-var echoLambda = func() *echoadapter.EchoLambdaV2 {
-	e := echo.New()
-	apiObj, err := api.GetSpec()
-	if err != nil {
-		panic(fmt.Errorf("error loading OpenAPI spec: %w", err))
-	}
-	e.Use(echomiddleware.OapiRequestValidator(apiObj))
-
-	cfg, err := config.LoadDefaultConfig(context.TODO())
+var adapter = func() *httpadapter.HandlerAdapterV2 {
+	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
 		panic(fmt.Errorf("failed to get AWS SDK config: %w", err))
 	}
-	ddbClient := ddb.NewFromConfig(cfg)
 
-	store := session.NewDynamoDbStore(ddbClient, os.Getenv("FARMFA_DYNAMODB_TABLE"))
-	oracle := session.NewOracle(store)
-	s := server.New(oracle)
-	api.RegisterHandlers(e, s)
+	store := session.NewDynamoDbStore(ddb.NewFromConfig(cfg), os.Getenv("FARMFA_DYNAMODB_TABLE"))
+	handler, err := server.Handler(session.NewOracle(store))
+	if err != nil {
+		panic(err)
+	}
 
-	return echoadapter.NewV2(e)
+	return httpadapter.NewV2(handler)
 }()
 
 func HandleRequest(ctx context.Context, event events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error) {
-	return echoLambda.ProxyWithContext(ctx, event)
+	return adapter.ProxyWithContext(ctx, event)
 }
 
 func main() {

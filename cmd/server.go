@@ -2,14 +2,13 @@ package cmd
 
 import (
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/borgoat/farmfa/api"
 	"github.com/borgoat/farmfa/server"
 	"github.com/borgoat/farmfa/session"
 
-	"github.com/labstack/echo/v4"
-	"github.com/oapi-codegen/echo-middleware"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -17,28 +16,25 @@ import (
 func serverCmd(v *viper.Viper) *cobra.Command {
 
 	run := func(cmd *cobra.Command, args []string) error {
-		e := echo.New()
-
-		apiObj, err := api.GetSpec()
-		if err != nil {
-			return fmt.Errorf("error loading OpenAPI spec: %w", err)
-		}
-		e.Use(echomiddleware.OapiRequestValidator(apiObj))
-
 		store := session.NewInMemoryStore()
 		go func() {
 			for range time.Tick(time.Minute) {
 				store.GarbageCollect(func(s *api.Session) bool { return time.Now().After(s.ExpiresAt) })
 			}
 		}()
-		oracle := session.NewOracle(store)
 
-		s := server.New(oracle)
-
-		api.RegisterHandlers(e, s)
-
-		err = e.Start(v.GetString("bind-address"))
+		handler, err := server.Handler(session.NewOracle(store))
 		if err != nil {
+			return err
+		}
+
+		srv := &http.Server{
+			Addr:              v.GetString("bind-address"),
+			Handler:           handler,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		cmd.Printf("farMFA oracle listening on %s\n", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil {
 			return fmt.Errorf("failed to start server: %w", err)
 		}
 
