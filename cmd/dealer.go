@@ -11,6 +11,7 @@ import (
 
 	"github.com/borgoat/farmfa/deal"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 func dealerCmd() *cobra.Command {
@@ -75,13 +76,17 @@ Prints a JSON object mapping each player to their Toc, encrypted with age and ar
 	return c
 }
 
-// readSecret reads the first line of standard input, prompting when it is a terminal.
+// readSecret reads the first line of standard input, without echoing it when it is a terminal.
 func readSecret(cmd *cobra.Command) (string, error) {
 	in := cmd.InOrStdin()
-	if f, ok := in.(*os.File); ok {
-		if fi, err := f.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-			_, _ = fmt.Fprint(cmd.ErrOrStderr(), "TOTP secret: ")
+	if f, ok := in.(*os.File); ok && isTerminal(f) {
+		_, _ = fmt.Fprint(cmd.ErrOrStderr(), "TOTP secret: ")
+		b, err := term.ReadPassword(int(f.Fd()))
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr())
+		if err != nil {
+			return "", fmt.Errorf("failed to read the TOTP secret: %w", err)
 		}
+		return strings.TrimSpace(string(b)), nil
 	}
 
 	line, err := bufio.NewReader(in).ReadString('\n')
