@@ -67,6 +67,22 @@ with the session identifier along with the key encryption key.
 With this information, the oracle can decrypt the Toc encryption key, and with that decrypt all Tocs.
 With all Tocs, the oracle may now generate 1 TOTP and share it back to the applicant.
 
+=== Toc integrity
+
+Shamir's shares carry no integrity check: a single wrong share yields a wrong secret.
+Since anyone who knows a session's identifier can send Tocs to the oracle, the dealer signs the Tocs.
+For each deal, the dealer generates an Ed25519 key pair, signs every Toc of the group with the private key,
+and discards it once the Tocs are created. Each Toc carries the public key (_group key_) and its signature,
+which covers every other field of the Toc.
+
+The Toc an applicant starts a session with sets the session's group key, and the oracle rejects it unless its own signature is valid.
+When generating a TOTP, the oracle only combines Tocs signed with the session's group key,
+before discarding Tocs that repeat a share's x-coordinate, so a forged Toc can neither count towards the threshold
+nor take the place of a genuine one.
+An applicant who forges the first Toc with a key of their own only gets every genuine Toc rejected.
+
+Tocs dealt before signatures were introduced have no group key: sessions started with them work as before, without this protection.
+
 === Flows
 ==== Splitting the TOTP secret (_Deal_)
 The first flow happens when "enabling" the TOTP authentication.
