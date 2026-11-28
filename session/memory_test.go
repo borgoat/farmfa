@@ -52,11 +52,11 @@ func TestMemory_UnknownSession(t *testing.T) {
 func TestMemory_GarbageCollect(t *testing.T) {
 	store := session.NewInMemoryStore()
 	m := session.NewOracle(store)
-	creds, err := m.CreateSession(&api.NewSession{TocZero: dealAndDecrypt(t, 3, 2)[0]})
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: dealAndDecrypt(t, 3, 2)[0]})
 	assert.NoError(t, err)
 
 	store.GarbageCollect(func(s *api.Session) bool { return s.Id == creds.Id })
-	_, err = m.GetSession(creds.Id)
+	_, err = m.GetSession(ctx, creds.Id)
 	assert.ErrorIs(t, err, session.ErrSessionNotFound)
 }
 
@@ -69,11 +69,23 @@ func TestMemory_Concurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			creds, err := m.CreateSession(&api.NewSession{TocZero: toc})
+			creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: toc})
 			assert.NoError(t, err)
-			_, err = m.GetSession(creds.Id)
+			_, err = m.GetSession(ctx, creds.Id)
 			assert.NoError(t, err)
 		}()
 	}
 	wg.Wait()
+}
+
+func TestMemory_FiltersTocs(t *testing.T) {
+	genericOracleFiltersTocs(t, session.NewInMemoryStore())
+}
+
+func TestMemory_TocsProvided(t *testing.T) {
+	genericOracleTocsProvided(t, session.NewInMemoryStore())
+}
+
+func TestMemory_WrongKek(t *testing.T) {
+	genericOracleWrongKek(t, session.NewInMemoryStore())
 }

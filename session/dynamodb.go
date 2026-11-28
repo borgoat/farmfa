@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"time"
 
@@ -57,14 +58,6 @@ type DDBUpdateItemApi interface {
 	UpdateItem(ctx context.Context, params *ddb.UpdateItemInput, optFns ...func(*ddb.Options)) (*ddb.UpdateItemOutput, error)
 }
 
-type DDBPutItemApi interface {
-	PutItem(ctx context.Context, params *ddb.PutItemInput, optFns ...func(*ddb.Options)) (*ddb.PutItemOutput, error)
-}
-
-type DDBBatchWriteItemApi interface {
-	BatchWriteItem(ctx context.Context, params *ddb.BatchWriteItemInput, optFns ...func(*ddb.Options)) (*ddb.BatchWriteItemOutput, error)
-}
-
 type DDBTransactWriteItemsApi interface {
 	TransactWriteItems(ctx context.Context, params *ddb.TransactWriteItemsInput, optFns ...func(*ddb.Options)) (*ddb.TransactWriteItemsOutput, error)
 }
@@ -72,21 +65,17 @@ type DDBTransactWriteItemsApi interface {
 type DDBClient interface {
 	DDBGetItemApi
 	DDBQueryApi
-	DDBPutItemApi
 	DDBUpdateItemApi
-	DDBBatchWriteItemApi
 	DDBTransactWriteItemsApi
 }
 
 type DynamoDbStore struct {
-	ctx    context.Context
 	client DDBClient
 	table  string
 }
 
-func NewDynamoDbStore(ctx context.Context, client DDBClient, table string) Store {
+func NewDynamoDbStore(client DDBClient, table string) Store {
 	return &DynamoDbStore{
-		ctx:    ctx,
 		client: client,
 		table:  table,
 	}
@@ -101,7 +90,7 @@ func prepareTocRecord(sessionId, encryptedToc string, expiresAt time.Time) (map[
 
 	tocItem, err := attributevalue.MarshalMap(&dynamoEncryptedString{
 		dynamoItem{
-			PK:             fmt.Sprintf("SESSION#%s", sessionId),
+			PK:             sessionPk(sessionId),
 			SK:             fmt.Sprintf("TOC#%s", base64.StdEncoding.EncodeToString(h.Sum(nil))),
 			RecordType:     "Toc",
 			ExpiresAtEpoch: expiresAt.Unix(),
@@ -124,11 +113,31 @@ func sessionPk(id string) string {
 	return fmt.Sprintf("SESSION#%s", id)
 }
 
+func sessionKey(id, sk string) map[string]types.AttributeValue {
+	return map[string]types.AttributeValue{
+		"PK": &types.AttributeValueMemberS{Value: sessionPk(id)},
+		"SK": &types.AttributeValueMemberS{Value: sk},
+	}
+}
+
+// failedConditions reports which items of a cancelled transaction failed their condition check.
+func failedConditions(err error) []bool {
+	var tce *types.TransactionCanceledException
+	if !errors.As(err, &tce) {
+		return nil
+	}
+	failed := make([]bool, len(tce.CancellationReasons))
+	for i, r := range tce.CancellationReasons {
+		failed[i] = aws.ToString(r.Code) == "ConditionalCheckFailed"
+	}
+	return failed
+}
+
 func (d *DynamoDbStore) getTableName() *string {
 	return aws.String(d.table)
 }
 
-func (d *DynamoDbStore) CreateSession(session *api.Session, encryptedTEK []byte, encryptedTocZero string) error {
+func (d *DynamoDbStore) CreateSession(ctx context.Context, session *api.Session, encryptedTEK []byte, encryptedTocZero string) error {
 	sessionItem, err := attributevalue.MarshalMap(&dynamoSession{
 		dynamoItem{
 			PK:             sessionPk(session.Id),
@@ -165,7 +174,7 @@ func (d *DynamoDbStore) CreateSession(session *api.Session, encryptedTEK []byte,
 		return fmt.Errorf("failed to build condition: %w", err)
 	}
 
-	_, err = d.client.TransactWriteItems(d.ctx, &ddb.TransactWriteItemsInput{
+	_, err = d.client.TransactWriteItems(ctx, &ddb.TransactWriteItemsInput{
 		TransactItems: []types.TransactWriteItem{
 			{
 				Put: &types.Put{
@@ -189,6 +198,9 @@ func (d *DynamoDbStore) CreateSession(session *api.Session, encryptedTEK []byte,
 			},
 		},
 	})
+	if failed := failedConditions(err); len(failed) > 0 && failed[0] {
+		return ErrSessionAlreadyExists
+	}
 	if err != nil {
 		return fmt.Errorf("failed to write to dynamo: %w", err)
 	}
@@ -196,13 +208,9 @@ func (d *DynamoDbStore) CreateSession(session *api.Session, encryptedTEK []byte,
 	return nil
 }
 
-func (d *DynamoDbStore) GetSession(id string) (*api.Session, error) {
-	// TODO Check ttl
-	resp, err := d.client.GetItem(d.ctx, &ddb.GetItemInput{
-		Key: map[string]types.AttributeValue{
-			"PK": &types.AttributeValueMemberS{Value: sessionPk(id)},
-			"SK": &types.AttributeValueMemberS{Value: "SESSION"},
-		},
+func (d *DynamoDbStore) GetSession(ctx context.Context, id string) (*api.Session, error) {
+	resp, err := d.client.GetItem(ctx, &ddb.GetItemInput{
+		Key:            sessionKey(id, "SESSION"),
 		TableName:      d.getTableName(),
 		ConsistentRead: aws.Bool(true),
 	})
@@ -222,7 +230,7 @@ func (d *DynamoDbStore) GetSession(id string) (*api.Session, error) {
 	return sessionItem.Session, nil
 }
 
-func (d *DynamoDbStore) UpdateExpiresAt(id string, expiresAt time.Time) error {
+func (d *DynamoDbStore) UpdateExpiresAt(ctx context.Context, id string, expiresAt time.Time) error {
 	expr, err := expression.NewBuilder().
 		WithUpdate(expression.Set(expression.Name("ExpiresAt"), expression.Value(expiresAt))).
 		WithCondition(expression.Name("PK").AttributeExists()).
@@ -231,17 +239,18 @@ func (d *DynamoDbStore) UpdateExpiresAt(id string, expiresAt time.Time) error {
 		return fmt.Errorf("failed to build update: %w", err)
 	}
 
-	_, err = d.client.UpdateItem(d.ctx, &ddb.UpdateItemInput{
-		TableName: d.getTableName(),
-		Key: map[string]types.AttributeValue{
-			"PK": &types.AttributeValueMemberS{Value: sessionPk(id)},
-			"SK": &types.AttributeValueMemberS{Value: "SESSION"},
-		},
+	_, err = d.client.UpdateItem(ctx, &ddb.UpdateItemInput{
+		TableName:                 d.getTableName(),
+		Key:                       sessionKey(id, "SESSION"),
 		UpdateExpression:          expr.Update(),
 		ConditionExpression:       expr.Condition(),
 		ExpressionAttributeNames:  expr.Names(),
 		ExpressionAttributeValues: expr.Values(),
 	})
+	var ccf *types.ConditionalCheckFailedException
+	if errors.As(err, &ccf) {
+		return ErrSessionNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("failed to update session expiry: %w", err)
 	}
@@ -249,31 +258,65 @@ func (d *DynamoDbStore) UpdateExpiresAt(id string, expiresAt time.Time) error {
 	return nil
 }
 
-func (d *DynamoDbStore) AddEncryptedToc(id string, encryptedToc string, expiresAt time.Time) error {
+// AddEncryptedToc writes the Toc and increments the session's TocsProvided in one transaction,
+// which fails if the session does not exist.
+func (d *DynamoDbStore) AddEncryptedToc(ctx context.Context, id string, encryptedToc string, expiresAt time.Time) error {
 	encryptedTocItem, err := prepareTocRecord(id, encryptedToc, expiresAt)
 	if err != nil {
 		return fmt.Errorf("failed to prepare toc: %w", err)
 	}
 
-	expr, err := checkUniquePrimaryKey()
+	uniqueToc, err := checkUniquePrimaryKey()
 	if err != nil {
 		return fmt.Errorf("failed to build condition: %w", err)
 	}
 
-	_, err = d.client.PutItem(d.ctx, &ddb.PutItemInput{
-		Item:                     encryptedTocItem,
-		TableName:                d.getTableName(),
-		ConditionExpression:      expr.Condition(),
-		ExpressionAttributeNames: expr.Names(),
-	})
+	increment, err := expression.NewBuilder().
+		WithUpdate(expression.Add(expression.Name("TocsProvided"), expression.Value(1))).
+		WithCondition(expression.Name("PK").AttributeExists()).
+		Build()
 	if err != nil {
-		return ErrTocAlreadyExists
+		return fmt.Errorf("failed to build update: %w", err)
+	}
+
+	_, err = d.client.TransactWriteItems(ctx, &ddb.TransactWriteItemsInput{
+		TransactItems: []types.TransactWriteItem{
+			{
+				Put: &types.Put{
+					Item:                     encryptedTocItem,
+					TableName:                d.getTableName(),
+					ConditionExpression:      uniqueToc.Condition(),
+					ExpressionAttributeNames: uniqueToc.Names(),
+				},
+			},
+			{
+				Update: &types.Update{
+					Key:                       sessionKey(id, "SESSION"),
+					TableName:                 d.getTableName(),
+					UpdateExpression:          increment.Update(),
+					ConditionExpression:       increment.Condition(),
+					ExpressionAttributeNames:  increment.Names(),
+					ExpressionAttributeValues: increment.Values(),
+				},
+			},
+		},
+	})
+	if failed := failedConditions(err); len(failed) == 2 {
+		switch {
+		case failed[1]:
+			return ErrSessionNotFound
+		case failed[0]:
+			return ErrTocAlreadyExists
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("failed to add toc: %w", err)
 	}
 
 	return nil
 }
 
-func (d *DynamoDbStore) GetEncryptedTocs(id string) ([]string, error) {
+func (d *DynamoDbStore) GetEncryptedTocs(ctx context.Context, id string) ([]string, error) {
 	pkBySession := expression.KeyEqual(exprKeyPk, expression.Value(sessionPk(id)))
 	skTypeToc := expression.KeyBeginsWith(exprKeySk, "TOC#")
 	expr, err := expression.NewBuilder().WithKeyCondition(expression.KeyAnd(pkBySession, skTypeToc)).Build()
@@ -281,7 +324,7 @@ func (d *DynamoDbStore) GetEncryptedTocs(id string) ([]string, error) {
 		return nil, fmt.Errorf("failed to build condition: %w", err)
 	}
 
-	resp, err := d.client.Query(d.ctx, &ddb.QueryInput{
+	resp, err := d.client.Query(ctx, &ddb.QueryInput{
 		TableName:                 d.getTableName(),
 		ConsistentRead:            aws.Bool(true),
 		KeyConditionExpression:    expr.KeyCondition(),
@@ -306,17 +349,17 @@ func (d *DynamoDbStore) GetEncryptedTocs(id string) ([]string, error) {
 	return tocs, nil
 }
 
-func (d *DynamoDbStore) GetTEK(id string) ([]byte, error) {
-	resp, err := d.client.GetItem(d.ctx, &ddb.GetItemInput{
+func (d *DynamoDbStore) GetTEK(ctx context.Context, id string) ([]byte, error) {
+	resp, err := d.client.GetItem(ctx, &ddb.GetItemInput{
 		TableName:      d.getTableName(),
 		ConsistentRead: aws.Bool(true),
-		Key: map[string]types.AttributeValue{
-			"PK": &types.AttributeValueMemberS{Value: sessionPk(id)},
-			"SK": &types.AttributeValueMemberS{Value: "TEK"},
-		},
+		Key:            sessionKey(id, "TEK"),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve tek: %w", err)
+	}
+	if len(resp.Item) == 0 {
+		return nil, ErrSessionNotFound
 	}
 
 	var tekItem dynamoEncryptedBytes
@@ -328,6 +371,5 @@ func (d *DynamoDbStore) GetTEK(id string) ([]byte, error) {
 	return tekItem.EncryptedValue, nil
 }
 
-func (d *DynamoDbStore) GarbageCollect(func(session *api.Session) bool) {
-	// Probably shouldn't implement considering dynamo has TTL already
-}
+// GarbageCollect is a no-op: the table's TTL deletes expired items.
+func (d *DynamoDbStore) GarbageCollect(func(session *api.Session) bool) {}

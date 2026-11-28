@@ -112,7 +112,7 @@ func getDynamoDbStore() session.Store {
 		panic(err)
 	}
 
-	dynamoSession := session.NewDynamoDbStore(ctx, ddbClient, DynamoTestTableName)
+	dynamoSession := session.NewDynamoDbStore(ddbClient, DynamoTestTableName)
 
 	return dynamoSession
 }
@@ -157,4 +157,16 @@ func TestDynamoDb_Timeout(t *testing.T) {
 
 func TestDynamoDb_UnknownSession(t *testing.T) {
 	genericOracleUnknownSession(t, testDynamoStore)
+}
+
+func TestDynamoDb_FiltersTocs(t *testing.T) {
+	genericOracleFiltersTocs(t, testDynamoStore)
+}
+
+func TestDynamoDb_TocsProvided(t *testing.T) {
+	genericOracleTocsProvided(t, testDynamoStore)
+}
+
+func TestDynamoDb_WrongKek(t *testing.T) {
+	genericOracleWrongKek(t, testDynamoStore)
 }

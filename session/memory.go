@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -25,7 +26,7 @@ func NewInMemoryStore() Store {
 	return &InMemoryStore{sessions: map[string]*inMemSession{}}
 }
 
-func (i *InMemoryStore) CreateSession(session *api.Session, encryptedTEK []byte, encryptedTocZero string) error {
+func (i *InMemoryStore) CreateSession(_ context.Context, session *api.Session, encryptedTEK []byte, encryptedTocZero string) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
@@ -42,7 +43,7 @@ func (i *InMemoryStore) CreateSession(session *api.Session, encryptedTEK []byte,
 	return nil
 }
 
-func (i *InMemoryStore) GetSession(id string) (*api.Session, error) {
+func (i *InMemoryStore) GetSession(_ context.Context, id string) (*api.Session, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
@@ -55,7 +56,7 @@ func (i *InMemoryStore) GetSession(id string) (*api.Session, error) {
 	return &session, nil
 }
 
-func (i *InMemoryStore) UpdateExpiresAt(id string, expiresAt time.Time) error {
+func (i *InMemoryStore) UpdateExpiresAt(_ context.Context, id string, expiresAt time.Time) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
@@ -68,7 +69,7 @@ func (i *InMemoryStore) UpdateExpiresAt(id string, expiresAt time.Time) error {
 	return nil
 }
 
-func (i *InMemoryStore) AddEncryptedToc(id string, encryptedToc string, _ time.Time) error {
+func (i *InMemoryStore) AddEncryptedToc(_ context.Context, id string, encryptedToc string, _ time.Time) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
@@ -87,7 +88,7 @@ func (i *InMemoryStore) AddEncryptedToc(id string, encryptedToc string, _ time.T
 	return nil
 }
 
-func (i *InMemoryStore) GetEncryptedTocs(id string) ([]string, error) {
+func (i *InMemoryStore) GetEncryptedTocs(_ context.Context, id string) ([]string, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
@@ -99,7 +100,7 @@ func (i *InMemoryStore) GetEncryptedTocs(id string) ([]string, error) {
 	return slices.Clone(s.encryptedTocs), nil
 }
 
-func (i *InMemoryStore) GetTEK(id string) ([]byte, error) {
+func (i *InMemoryStore) GetTEK(_ context.Context, id string) ([]byte, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
