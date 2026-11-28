@@ -6,10 +6,6 @@ toolchain go1.26.11
 
 require (
 	filippo.io/age v1.3.2
-	github.com/aws/aws-cdk-go/awscdk/v2 v2.29.1
-	github.com/aws/aws-cdk-go/awscdkapigatewayv2alpha/v2 v2.29.1-alpha.0
-	github.com/aws/aws-cdk-go/awscdkapigatewayv2integrationsalpha/v2 v2.29.1-alpha.0
-	github.com/aws/aws-cdk-go/awscdklambdagoalpha/v2 v2.29.1-alpha.0
 	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.48.2
 	github.com/aws/aws-sdk-go-v2/config v1.33.23
@@ -17,8 +13,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue v1.21.25
 	github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression v1.10.13
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.3
-	github.com/aws/constructs-go/constructs/v10 v10.1.33
-	github.com/aws/jsii-runtime-go v1.60.1
 	github.com/awslabs/aws-lambda-go-api-proxy v0.16.2
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/hashicorp/go-multierror v1.1.1
@@ -36,7 +30,6 @@ require (
 	dario.cat/mergo v1.0.2 // indirect
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc // indirect
-	github.com/Masterminds/semver/v3 v3.2.1 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.11 // indirect
