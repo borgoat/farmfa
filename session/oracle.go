@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,7 +39,7 @@ func NewOracle(store Store) *Oracle {
 	return &Oracle{store: store, now: time.Now}
 }
 
-func (o *Oracle) CreateSession(req *api.NewSession) (*api.SessionCredentials, error) {
+func (o *Oracle) CreateSession(ctx context.Context, req *api.NewSession) (*api.SessionCredentials, error) {
 	var resp api.SessionCredentials
 
 	tocZero := &req.TocZero
@@ -96,7 +97,7 @@ func (o *Oracle) CreateSession(req *api.NewSession) (*api.SessionCredentials, er
 		return nil, fmt.Errorf("failed to encrypt toc zero: %w", err)
 	}
 
-	err = o.store.CreateSession(session, encTek, encTocZero)
+	err = o.store.CreateSession(ctx, session, encTek, encTocZero)
 	if err != nil {
 		return nil, fmt.Errorf("failed to persist new session: %w", err)
 	}
@@ -149,26 +150,27 @@ func encryptToc(id age.Recipient, toc *api.Toc) (string, error) {
 	return out.String(), nil
 }
 
-func (o *Oracle) GetSession(id string) (*api.Session, error) {
-	return o.activeSession(id)
+func (o *Oracle) GetSession(ctx context.Context, id string) (*api.Session, error) {
+	return o.activeSession(ctx, id)
 }
 
 // activeSession returns the session, or ErrSessionExpired once it is past its expiry.
-func (o *Oracle) activeSession(id string) (*api.Session, error) {
-	session, err := o.store.GetSession(id)
+func (o *Oracle) activeSession(ctx context.Context, id string) (*api.Session, error) {
+	session, err := o.store.GetSession(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if !o.now().Before(session.ExpiresAt) {
 		return nil, ErrSessionExpired
 	}
+	session.Complete = session.TocsProvided >= session.TocsThreshold
 	return session, nil
 }
 
 var ErrEmptyToc = errors.New("the provided Toc is empty")
 var ErrTocIsNotEncrypted = errors.New("the provided Toc is not a valid age armored string")
 
-func (o *Oracle) AddToc(id string, encryptedToc string) error {
+func (o *Oracle) AddToc(ctx context.Context, id string, encryptedToc string) error {
 	if encryptedToc == "" {
 		return ErrEmptyToc
 	}
@@ -177,12 +179,12 @@ func (o *Oracle) AddToc(id string, encryptedToc string) error {
 		return ErrTocIsNotEncrypted
 	}
 
-	session, err := o.activeSession(id)
+	session, err := o.activeSession(ctx, id)
 	if err != nil {
 		return err
 	}
 
-	err = o.store.AddEncryptedToc(id, encryptedToc, session.ExpiresAt)
+	err = o.store.AddEncryptedToc(ctx, id, encryptedToc, session.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("failed to persist toc: %w", err)
 	}
@@ -208,14 +210,14 @@ func isValidAgeArmoredString(armored string) bool {
 
 var ErrNotEnoughTocs = errors.New("the provided Tocs are less than the threshold")
 
-func (o *Oracle) GenerateTOTP(id string, key *api.SessionKeyEncryptionKey) (*api.TOTPCode, error) {
+func (o *Oracle) GenerateTOTP(ctx context.Context, id string, key *api.SessionKeyEncryptionKey) (*api.TOTPCode, error) {
 
-	session, err := o.activeSession(id)
+	session, err := o.activeSession(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve session: %w", err)
 	}
 
-	encryptedTocs, err := o.store.GetEncryptedTocs(id)
+	encryptedTocs, err := o.store.GetEncryptedTocs(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve encrypted Tocs: %w", err)
 	}
@@ -224,26 +226,34 @@ func (o *Oracle) GenerateTOTP(id string, key *api.SessionKeyEncryptionKey) (*api
 		return nil, ErrNotEnoughTocs
 	}
 
-	encTEK, err := o.store.GetTEK(id)
+	encTEK, err := o.store.GetTEK(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve encrypted TEK: %w", err)
 	}
 	tek, err := decryptTek(key, encTEK)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decrypt TEK: %w", err)
-	}
-	decryptedTocs := make([]api.Toc, len(encryptedTocs))
-	for i, encToc := range encryptedTocs {
-		decToc, err := decryptToc(tek, encToc)
-		if err != nil {
-			return nil, fmt.Errorf("failed to decrypt a Toc: %w", err)
-		}
-		decryptedTocs[i] = *decToc
+		return nil, err
 	}
 
-	shares := make([][]byte, len(decryptedTocs))
-	for i := range decryptedTocs {
-		shares[i] = []byte(decryptedTocs[i].Share)
+	// Anyone holding the session ID and the public TEK can submit Tocs, so keep only the Tocs that decrypt,
+	// belong to this session's group, and carry a new Shamir x-coordinate (the share's last byte).
+	// Ciphertexts can't be compared for this: age encryption is randomised.
+	var shares [][]byte
+	seen := map[byte]bool{}
+	for _, encToc := range encryptedTocs {
+		toc, err := decryptToc(tek, encToc)
+		if err != nil || toc.GroupId != session.TocGroupId || len(toc.Share) == 0 {
+			continue
+		}
+		x := toc.Share[len(toc.Share)-1]
+		if seen[x] {
+			continue
+		}
+		seen[x] = true
+		shares = append(shares, toc.Share)
+	}
+	if len(shares) < session.TocsThreshold {
+		return nil, ErrNotEnoughTocs
 	}
 
 	totpSecret, err := shamir.Combine(shares)
@@ -259,7 +269,7 @@ func (o *Oracle) GenerateTOTP(id string, key *api.SessionKeyEncryptionKey) (*api
 
 	// The first TOTP starts the ttl countdown; later TOTPs never extend it.
 	if end := now.Add(time.Duration(session.Ttl) * time.Second); end.Before(session.ExpiresAt) {
-		if err := o.store.UpdateExpiresAt(id, end); err != nil {
+		if err := o.store.UpdateExpiresAt(ctx, id, end); err != nil {
 			return nil, fmt.Errorf("failed to update session expiry: %w", err)
 		}
 		session.ExpiresAt = end
@@ -272,12 +282,12 @@ func (o *Oracle) GenerateTOTP(id string, key *api.SessionKeyEncryptionKey) (*api
 	}, nil
 }
 
-var ErrKekInvalidLength = errors.New("the provided kek has an invalid length")
+var ErrInvalidKek = errors.New("the provided kek cannot decrypt the session's TEK")
 
 func decryptTek(kek *api.SessionKeyEncryptionKey, encryptedTek []byte) (age.Identity, error) {
 	tekLen := len(encryptedTek)
 	if len(kek.Kek) != tekLen {
-		return nil, ErrKekInvalidLength
+		return nil, ErrInvalidKek
 	}
 
 	decryptedTek := make([]byte, tekLen)
@@ -287,7 +297,7 @@ func decryptTek(kek *api.SessionKeyEncryptionKey, encryptedTek []byte) (age.Iden
 
 	id, err := age.ParseX25519Identity(string(decryptedTek))
 	if err != nil {
-		return nil, fmt.Errorf("the parsed TEK is not a valid age identity: %w", err)
+		return nil, ErrInvalidKek
 	}
 
 	return id, nil

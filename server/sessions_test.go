@@ -1,14 +1,18 @@
 package server_test
 
 import (
-	"github.com/borgoat/farmfa/server"
-	"github.com/borgoat/farmfa/session"
-	"github.com/labstack/echo/v4"
-	"github.com/stretchr/testify/assert"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/borgoat/farmfa/api"
+	"github.com/borgoat/farmfa/server"
+	"github.com/borgoat/farmfa/session"
+	"github.com/labstack/echo/v4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -25,17 +29,61 @@ const (
 `
 )
 
-func TestCreateSession(t *testing.T) {
+func newEcho() *echo.Echo {
 	e := echo.New()
+	api.RegisterHandlers(e, server.New(session.NewOracle(session.NewInMemoryStore())))
+	return e
+}
 
-	req := httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(createSessionBody))
+func do(t *testing.T, e *echo.Echo, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-	h := server.New(session.NewOracle(session.NewInMemoryStore()))
+	e.ServeHTTP(rec, req)
+	return rec
+}
 
-	if assert.NoError(t, h.CreateSession(c)) {
-		assert.Equal(t, http.StatusOK, rec.Code)
-	}
+func errorCode(t *testing.T, rec *httptest.ResponseRecorder) api.ErrorCode {
+	t.Helper()
+	var e api.Error
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &e))
+	return e.Code
+}
+
+func TestCreateSession(t *testing.T) {
+	rec := do(t, newEcho(), http.MethodPost, "/sessions", createSessionBody)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestGetSession_notFound(t *testing.T) {
+	rec := do(t, newEcho(), http.MethodGet, "/sessions/nope", "")
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Equal(t, api.SessionNotFound, errorCode(t, rec))
+}
+
+func TestGenerateTotp_notEnoughTocs(t *testing.T) {
+	e := newEcho()
+	rec := do(t, e, http.MethodPost, "/sessions", createSessionBody)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var creds api.SessionCredentials
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &creds))
+
+	body, err := json.Marshal(api.SessionKeyEncryptionKey{Kek: creds.Kek})
+	require.NoError(t, err)
+	rec = do(t, e, http.MethodPost, "/sessions/"+creds.Id+"/totp", string(body))
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, api.NotEnoughTocs, errorCode(t, rec))
+}
+
+func TestPostToc_notEncrypted(t *testing.T) {
+	e := newEcho()
+	rec := do(t, e, http.MethodPost, "/sessions", createSessionBody)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var creds api.SessionCredentials
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &creds))
+
+	rec = do(t, e, http.MethodPost, "/sessions/"+creds.Id+"/tocs", `{"encrypted_toc":"plain text"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, api.InvalidToc, errorCode(t, rec))
 }

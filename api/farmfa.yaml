@@ -120,7 +120,6 @@ paths:
       responses:
         default:
           $ref: '#/components/responses/DefaultError'
-        # TODO: not yet ready error
         '200':
           description: OK
           content:
@@ -306,6 +305,14 @@ components:
           type: string
           enum:
             - InvalidTOTPSecret
+            - InvalidRequest
+            - InvalidToc
+            - InvalidKek
+            - SessionNotFound
+            - SessionExpired
+            - TocAlreadyExists
+            - NotEnoughTocs
+            - Internal
         message:
           type: string
   responses:

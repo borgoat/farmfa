@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -20,6 +21,8 @@ import (
 )
 
 const testSecret = "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ"
+
+var ctx = context.Background()
 
 // dealAndDecrypt deals testSecret to n players with threshold k, and returns their decrypted Tocs.
 func dealAndDecrypt(t *testing.T, n, k int) []api.Toc {
@@ -66,7 +69,7 @@ func kekOf(creds *api.SessionCredentials) *api.SessionKeyEncryptionKey {
 
 func genericOracleCreateSesssion(t *testing.T, store session.Store) {
 	m := session.NewOracle(store)
-	creds, err := m.CreateSession(&api.NewSession{TocZero: api.Toc{
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: api.Toc{
 		GroupId:        "TTXAIGO4",
 		GroupSize:      20,
 		GroupThreshold: 10,
@@ -84,7 +87,7 @@ func genericOracleCreateSesssion(t *testing.T, store session.Store) {
 
 func genericOracleAddToc_valid(t *testing.T, store session.Store) {
 	m := session.NewOracle(store)
-	creds, err := m.CreateSession(&api.NewSession{TocZero: api.Toc{
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: api.Toc{
 		GroupId:        "ZUX44STM",
 		GroupSize:      20,
 		GroupThreshold: 10,
@@ -94,13 +97,13 @@ func genericOracleAddToc_valid(t *testing.T, store session.Store) {
 	}})
 	assert.NoError(t, err)
 
-	err = m.AddToc(creds.Id, "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBaSXR1aVIyTFFoUjFTMS9q\nRDBPTm05V3JxV3Rvc2tqdGFaYXdEQ3ZZeVhzCjRLRE96OVFkNFE3WUVpMUxmdCth\nTlpJbVFLaCtteDhMZ0pVVU5wanI2L3MKLS0tIFdiSXlrSGFSdTdDb2pRenJCN3dW\ndXVNN3hhTWJLdm05Vy9WRlF6cHdDdzgKlaMq9Aiaz98nHMzmGoRoyjU+DxxR3tVh\n/B981Y+P2ZHIaS9Dzr4pR2SbX/Y/SdTdYkACvET3uXNvVAtFMgETQcQwan2sEkty\nVmb82mem0r9/WyWQ6N1psebsEkicOo2LGJkcDgeNlSWmRPrT830NRim4LLqVkWpe\npqaUdRcIu0H4eP4yAdHwXAyUtuualkLZuax/t7D4W5mzu+UOdqYkOqvh84wpX9Ml\nQ2CzgL+KACOmE/lMh5qGxfydnxw0z19p\n-----END AGE ENCRYPTED FILE-----\n")
+	err = m.AddToc(ctx, creds.Id, "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBaSXR1aVIyTFFoUjFTMS9q\nRDBPTm05V3JxV3Rvc2tqdGFaYXdEQ3ZZeVhzCjRLRE96OVFkNFE3WUVpMUxmdCth\nTlpJbVFLaCtteDhMZ0pVVU5wanI2L3MKLS0tIFdiSXlrSGFSdTdDb2pRenJCN3dW\ndXVNN3hhTWJLdm05Vy9WRlF6cHdDdzgKlaMq9Aiaz98nHMzmGoRoyjU+DxxR3tVh\n/B981Y+P2ZHIaS9Dzr4pR2SbX/Y/SdTdYkACvET3uXNvVAtFMgETQcQwan2sEkty\nVmb82mem0r9/WyWQ6N1psebsEkicOo2LGJkcDgeNlSWmRPrT830NRim4LLqVkWpe\npqaUdRcIu0H4eP4yAdHwXAyUtuualkLZuax/t7D4W5mzu+UOdqYkOqvh84wpX9Ml\nQ2CzgL+KACOmE/lMh5qGxfydnxw0z19p\n-----END AGE ENCRYPTED FILE-----\n")
 	assert.NoError(t, err)
 }
 
 func genericOracleAddToc_empty(t *testing.T, store session.Store) {
 	m := session.NewOracle(store)
-	creds, err := m.CreateSession(&api.NewSession{TocZero: api.Toc{
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: api.Toc{
 		GroupId:        "ZUX44STM",
 		GroupSize:      20,
 		GroupThreshold: 10,
@@ -110,13 +113,13 @@ func genericOracleAddToc_empty(t *testing.T, store session.Store) {
 	}})
 	assert.NoError(t, err)
 
-	err = m.AddToc(creds.Id, "")
+	err = m.AddToc(ctx, creds.Id, "")
 	assert.ErrorIs(t, err, session.ErrEmptyToc)
 }
 
 func genericOracleAddToc_notEncrypted(t *testing.T, store session.Store) {
 	m := session.NewOracle(store)
-	creds, err := m.CreateSession(&api.NewSession{TocZero: api.Toc{
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: api.Toc{
 		GroupId:        "ZUX44STM",
 		GroupSize:      20,
 		GroupThreshold: 10,
@@ -126,13 +129,13 @@ func genericOracleAddToc_notEncrypted(t *testing.T, store session.Store) {
 	}})
 	assert.NoError(t, err)
 
-	err = m.AddToc(creds.Id, "this is not an age armored string")
+	err = m.AddToc(ctx, creds.Id, "this is not an age armored string")
 	assert.ErrorIs(t, err, session.ErrTocIsNotEncrypted)
 }
 
 func genericOracleAddToc_alreadyExists(t *testing.T, store session.Store) {
 	m := session.NewOracle(store)
-	creds, err := m.CreateSession(&api.NewSession{TocZero: api.Toc{
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: api.Toc{
 		GroupId:        "ZUX44STM",
 		GroupSize:      20,
 		GroupThreshold: 10,
@@ -142,16 +145,16 @@ func genericOracleAddToc_alreadyExists(t *testing.T, store session.Store) {
 	}})
 	assert.NoError(t, err)
 
-	err = m.AddToc(creds.Id, "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBaSXR1aVIyTFFoUjFTMS9q\nRDBPTm05V3JxV3Rvc2tqdGFaYXdEQ3ZZeVhzCjRLRE96OVFkNFE3WUVpMUxmdCth\nTlpJbVFLaCtteDhMZ0pVVU5wanI2L3MKLS0tIFdiSXlrSGFSdTdDb2pRenJCN3dW\ndXVNN3hhTWJLdm05Vy9WRlF6cHdDdzgKlaMq9Aiaz98nHMzmGoRoyjU+DxxR3tVh\n/B981Y+P2ZHIaS9Dzr4pR2SbX/Y/SdTdYkACvET3uXNvVAtFMgETQcQwan2sEkty\nVmb82mem0r9/WyWQ6N1psebsEkicOo2LGJkcDgeNlSWmRPrT830NRim4LLqVkWpe\npqaUdRcIu0H4eP4yAdHwXAyUtuualkLZuax/t7D4W5mzu+UOdqYkOqvh84wpX9Ml\nQ2CzgL+KACOmE/lMh5qGxfydnxw0z19p\n-----END AGE ENCRYPTED FILE-----\n")
+	err = m.AddToc(ctx, creds.Id, "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBaSXR1aVIyTFFoUjFTMS9q\nRDBPTm05V3JxV3Rvc2tqdGFaYXdEQ3ZZeVhzCjRLRE96OVFkNFE3WUVpMUxmdCth\nTlpJbVFLaCtteDhMZ0pVVU5wanI2L3MKLS0tIFdiSXlrSGFSdTdDb2pRenJCN3dW\ndXVNN3hhTWJLdm05Vy9WRlF6cHdDdzgKlaMq9Aiaz98nHMzmGoRoyjU+DxxR3tVh\n/B981Y+P2ZHIaS9Dzr4pR2SbX/Y/SdTdYkACvET3uXNvVAtFMgETQcQwan2sEkty\nVmb82mem0r9/WyWQ6N1psebsEkicOo2LGJkcDgeNlSWmRPrT830NRim4LLqVkWpe\npqaUdRcIu0H4eP4yAdHwXAyUtuualkLZuax/t7D4W5mzu+UOdqYkOqvh84wpX9Ml\nQ2CzgL+KACOmE/lMh5qGxfydnxw0z19p\n-----END AGE ENCRYPTED FILE-----\n")
 	assert.NoError(t, err)
 
-	err = m.AddToc(creds.Id, "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBaSXR1aVIyTFFoUjFTMS9q\nRDBPTm05V3JxV3Rvc2tqdGFaYXdEQ3ZZeVhzCjRLRE96OVFkNFE3WUVpMUxmdCth\nTlpJbVFLaCtteDhMZ0pVVU5wanI2L3MKLS0tIFdiSXlrSGFSdTdDb2pRenJCN3dW\ndXVNN3hhTWJLdm05Vy9WRlF6cHdDdzgKlaMq9Aiaz98nHMzmGoRoyjU+DxxR3tVh\n/B981Y+P2ZHIaS9Dzr4pR2SbX/Y/SdTdYkACvET3uXNvVAtFMgETQcQwan2sEkty\nVmb82mem0r9/WyWQ6N1psebsEkicOo2LGJkcDgeNlSWmRPrT830NRim4LLqVkWpe\npqaUdRcIu0H4eP4yAdHwXAyUtuualkLZuax/t7D4W5mzu+UOdqYkOqvh84wpX9Ml\nQ2CzgL+KACOmE/lMh5qGxfydnxw0z19p\n-----END AGE ENCRYPTED FILE-----\n")
+	err = m.AddToc(ctx, creds.Id, "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBaSXR1aVIyTFFoUjFTMS9q\nRDBPTm05V3JxV3Rvc2tqdGFaYXdEQ3ZZeVhzCjRLRE96OVFkNFE3WUVpMUxmdCth\nTlpJbVFLaCtteDhMZ0pVVU5wanI2L3MKLS0tIFdiSXlrSGFSdTdDb2pRenJCN3dW\ndXVNN3hhTWJLdm05Vy9WRlF6cHdDdzgKlaMq9Aiaz98nHMzmGoRoyjU+DxxR3tVh\n/B981Y+P2ZHIaS9Dzr4pR2SbX/Y/SdTdYkACvET3uXNvVAtFMgETQcQwan2sEkty\nVmb82mem0r9/WyWQ6N1psebsEkicOo2LGJkcDgeNlSWmRPrT830NRim4LLqVkWpe\npqaUdRcIu0H4eP4yAdHwXAyUtuualkLZuax/t7D4W5mzu+UOdqYkOqvh84wpX9Ml\nQ2CzgL+KACOmE/lMh5qGxfydnxw0z19p\n-----END AGE ENCRYPTED FILE-----\n")
 	assert.ErrorIs(t, err, session.ErrTocAlreadyExists)
 }
 
 func genericOracleGenerateTOTP(t *testing.T, store session.Store) {
 	m := session.NewOracle(store)
-	creds, err := m.CreateSession(&api.NewSession{TocZero: api.Toc{
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: api.Toc{
 		GroupId:        "3OROTSEU",
 		GroupSize:      5,
 		GroupThreshold: 2,
@@ -183,12 +186,12 @@ func genericOracleGenerateTOTP(t *testing.T, store session.Store) {
 	assert.NoError(t, w.Close())
 	assert.NoError(t, aw.Close())
 
-	err = m.AddToc(creds.Id, out.String())
+	err = m.AddToc(ctx, creds.Id, out.String())
 	assert.NoError(t, err)
 
 	key := &api.SessionKeyEncryptionKey{Kek: creds.Kek}
 
-	code, err := m.GenerateTOTP(creds.Id, key)
+	code, err := m.GenerateTOTP(ctx, creds.Id, key)
 	assert.NoError(t, err)
 	assert.Regexp(t, regexp.MustCompile(`^\d{6}$`), code.Totp)
 }
@@ -197,11 +200,11 @@ func genericOracleEndToEnd(t *testing.T, store session.Store) {
 	tocs := dealAndDecrypt(t, 3, 2)
 	m := session.NewOracle(store)
 
-	creds, err := m.CreateSession(&api.NewSession{TocZero: tocs[0]})
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: tocs[0]})
 	require.NoError(t, err)
-	require.NoError(t, m.AddToc(creds.Id, sealFor(t, creds.Tek, tocs[2])))
+	require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, tocs[2])))
 
-	code, err := m.GenerateTOTP(creds.Id, kekOf(creds))
+	code, err := m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
 	require.NoError(t, err)
 	want, err := totp.GenerateCode(testSecret, time.Now())
 	require.NoError(t, err)
@@ -216,26 +219,26 @@ func genericOracleTTL(t *testing.T, store session.Store) {
 	session.SetClock(m, func() time.Time { return now })
 
 	ttl := 120
-	creds, err := m.CreateSession(&api.NewSession{TocZero: tocs[0], Ttl: &ttl})
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: tocs[0], Ttl: &ttl})
 	require.NoError(t, err)
 	assert.WithinDuration(t, now.Add(session.SessionTimeout), creds.ExpiresAt, time.Second)
-	require.NoError(t, m.AddToc(creds.Id, sealFor(t, creds.Tek, tocs[1])))
+	require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, tocs[1])))
 
-	code, err := m.GenerateTOTP(creds.Id, kekOf(creds))
+	code, err := m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
 	require.NoError(t, err)
 	end := now.Add(time.Duration(ttl) * time.Second)
 	assert.WithinDuration(t, end, code.SessionExpiresAt, time.Second)
 
 	// Later TOTPs within the ttl work, but don't extend it
 	now = now.Add(time.Duration(ttl-1) * time.Second)
-	code, err = m.GenerateTOTP(creds.Id, kekOf(creds))
+	code, err = m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
 	require.NoError(t, err)
 	assert.WithinDuration(t, end, code.SessionExpiresAt, time.Second)
 
 	now = now.Add(2 * time.Second)
-	_, err = m.GenerateTOTP(creds.Id, kekOf(creds))
+	_, err = m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
 	assert.ErrorIs(t, err, session.ErrSessionExpired)
-	_, err = m.GetSession(creds.Id)
+	_, err = m.GetSession(ctx, creds.Id)
 	assert.ErrorIs(t, err, session.ErrSessionExpired)
 }
 
@@ -245,19 +248,83 @@ func genericOracleTimeout(t *testing.T, store session.Store) {
 	m := session.NewOracle(store)
 	session.SetClock(m, func() time.Time { return now })
 
-	creds, err := m.CreateSession(&api.NewSession{TocZero: tocs[0]})
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: tocs[0]})
 	require.NoError(t, err)
 
 	now = now.Add(session.SessionTimeout)
-	assert.ErrorIs(t, m.AddToc(creds.Id, sealFor(t, creds.Tek, tocs[1])), session.ErrSessionExpired)
-	_, err = m.GenerateTOTP(creds.Id, kekOf(creds))
+	assert.ErrorIs(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, tocs[1])), session.ErrSessionExpired)
+	_, err = m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
 	assert.ErrorIs(t, err, session.ErrSessionExpired)
 }
 
 func genericOracleUnknownSession(t *testing.T, store session.Store) {
+	assert.ErrorIs(t, store.AddEncryptedToc(ctx, "does-not-exist", "toc", time.Now().Add(time.Hour)), session.ErrSessionNotFound)
+
 	m := session.NewOracle(store)
-	_, err := m.GetSession("does-not-exist")
+	_, err := m.GetSession(ctx, "does-not-exist")
 	assert.ErrorIs(t, err, session.ErrSessionNotFound)
-	_, err = m.GenerateTOTP("does-not-exist", &api.SessionKeyEncryptionKey{Kek: []byte("x")})
+	_, err = m.GenerateTOTP(ctx, "does-not-exist", &api.SessionKeyEncryptionKey{Kek: []byte("x")})
 	assert.ErrorIs(t, err, session.ErrSessionNotFound)
+}
+
+// Tocs that are replayed, from another group, or not Tocs at all must not count towards the threshold.
+func genericOracleFiltersTocs(t *testing.T, store session.Store) {
+	tocs := dealAndDecrypt(t, 3, 2)
+	foreign := dealAndDecrypt(t, 3, 2)
+	m := session.NewOracle(store)
+
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: tocs[0]})
+	require.NoError(t, err)
+
+	require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, tocs[0])))
+	require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, foreign[1])))
+	r, err := age.ParseX25519Recipient(creds.Tek)
+	require.NoError(t, err)
+	var junk bytes.Buffer
+	aw := armor.NewWriter(&junk)
+	w, err := age.Encrypt(aw, r)
+	require.NoError(t, err)
+	_, _ = w.Write([]byte("not a toc"))
+	require.NoError(t, w.Close())
+	require.NoError(t, aw.Close())
+	require.NoError(t, m.AddToc(ctx, creds.Id, junk.String()))
+
+	_, err = m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
+	assert.ErrorIs(t, err, session.ErrNotEnoughTocs)
+
+	require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, tocs[1])))
+	code, err := m.GenerateTOTP(ctx, creds.Id, kekOf(creds))
+	require.NoError(t, err)
+	want, err := totp.GenerateCode(testSecret, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, want, code.Totp)
+}
+
+func genericOracleTocsProvided(t *testing.T, store session.Store) {
+	tocs := dealAndDecrypt(t, 3, 2)
+	m := session.NewOracle(store)
+
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: tocs[0]})
+	require.NoError(t, err)
+	assert.False(t, creds.Complete)
+
+	require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, tocs[1])))
+	s, err := m.GetSession(ctx, creds.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 2, s.TocsProvided)
+	assert.True(t, s.Complete)
+}
+
+func genericOracleWrongKek(t *testing.T, store session.Store) {
+	tocs := dealAndDecrypt(t, 3, 2)
+	m := session.NewOracle(store)
+
+	creds, err := m.CreateSession(ctx, &api.NewSession{TocZero: tocs[0]})
+	require.NoError(t, err)
+	require.NoError(t, m.AddToc(ctx, creds.Id, sealFor(t, creds.Tek, tocs[1])))
+
+	for _, kek := range [][]byte{[]byte("short"), bytes.Repeat([]byte{0x42}, len(creds.Kek))} {
+		_, err = m.GenerateTOTP(ctx, creds.Id, &api.SessionKeyEncryptionKey{Kek: kek})
+		assert.ErrorIs(t, err, session.ErrInvalidKek)
+	}
 }

@@ -32,7 +32,7 @@ var echoLambda = func() *echoadapter.EchoLambdaV2 {
 	}
 	ddbClient := ddb.NewFromConfig(cfg)
 
-	store := session.NewDynamoDbStore(context.TODO(), ddbClient, os.Getenv("FARMFA_DYNAMODB_TABLE"))
+	store := session.NewDynamoDbStore(ddbClient, os.Getenv("FARMFA_DYNAMODB_TABLE"))
 	oracle := session.NewOracle(store)
 	s := server.New(oracle)
 	api.RegisterHandlers(e, s)
